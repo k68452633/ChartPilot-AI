@@ -231,7 +231,13 @@
       return false;
     }
     if (msg.type === 'BRIDGE_EXEC') {
-      callBridge(msg.tool, msg.params || {})
+      // 存檔／載入會依繪圖原時框逐一切換重畫，耗時較長
+      // 繪圖工具會暫時切換時框（細化錨點、在細時框建立圖形、載入歷史），可能超過 22 秒
+      const slowTools = new Set([
+        'save_ai_drawings_to_tv_cloud', 'restore_ai_drawings',
+        'create_shape', 'create_multipoint_shape', 'draw_fib', 'draw_position', 'draw_batch',
+      ]);
+      callBridge(msg.tool, msg.params || {}, slowTools.has(msg.tool) ? 90000 : 22000)
         .then((res) => sendResponse({ ok: true, status: 'ok', result: res }))
         .catch((err) =>
           sendResponse({

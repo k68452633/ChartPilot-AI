@@ -3,12 +3,23 @@
  */
 
 import { computeKeyLevels, computeSmcStructure } from './quant.js';
+import { computeIndicators, INDICATOR_NAMES, INDICATORS, indicatorParamsSchema } from './indicators.js';
+import * as backtestTools from './analysis/backtest.js';
+import * as calendarTools from './analysis/calendar.js';
+import * as cryptoTools from './analysis/crypto.js';
+import * as patternsTools from './analysis/patterns.js';
+import * as planTools from './analysis/plan.js';
+import * as popularTools from './analysis/popular.js';
+import * as riskTools from './analysis/risk.js';
+import * as taifexTools from './analysis/taifex.js';
+import * as wavesTools from './analysis/waves.js';
 
 export const TOOL_LABELS_ZH = {
   get_symbol_interval: '讀取當前商品與時框',
   get_ohlcv_bars: '讀取圖表 K 線數據',
   compute_levels: '計算關鍵支撐壓力與技術指標',
   compute_smc: '分析 SMC 市場結構與 FVG 缺口',
+  compute_indicators: '計算 LSS 狙擊手與常用技術指標',
   get_visible_range: '讀取畫面可視範圍',
   get_all_study_values: '讀取圖表指標數值',
   get_studies: '列出圖表技術指標',
@@ -21,6 +32,7 @@ export const TOOL_LABELS_ZH = {
   create_multipoint_shape: '繪製區間／趨勢線',
   draw_fib: '繪製斐波那契回撤',
   draw_position: '繪製多空盈虧比倉位框',
+  record_forecast: '記錄預測（供日後自動評分）',
   list_drawings: '讀取圖表繪圖清單',
   clear_ai_drawings: '僅清除 AI 繪圖（保留原圖）',
   remove_drawing: '移除指定繪圖',
@@ -37,6 +49,32 @@ export const TOOL_LABELS_ZH = {
   pine_check: '執行 TradingView 編譯語法檢查',
   pine_restore_backup: '還原上一版 Pine 程式碼備份',
 };
+
+// 進階分析工具（src/lib/analysis/*）的中文標籤
+Object.assign(TOOL_LABELS_ZH, {
+  quick_backtest: '快速回測策略',
+  historical_analogs: '搜尋歷史相似走勢',
+  economic_calendar: '讀取財經日曆',
+  tw_market_holidays: '查詢台股休市日',
+  crypto_derivatives: '讀取加密貨幣衍生品數據',
+  crypto_klines: '讀取加密貨幣交易所 K 線',
+  detect_candle_patterns: '偵測 K 線型態',
+  detect_chart_patterns: '偵測圖表型態',
+  detect_divergence: '偵測指標背離',
+  market_regime: '判斷市場狀態（趨勢／盤整）',
+  volume_profile: '計算量價分佈',
+  submit_trade_plan: '登記交易計畫',
+  check_plan_consistency: '檢查交易計畫一致性',
+  compute_popular_indicators: '計算常用技術指標',
+  position_size: '計算部位大小',
+  symbol_info: '查詢商品規格與交易時段',
+  taifex_institutional: '讀取期交所三大法人',
+  taifex_options_oi: '讀取選擇權未平倉',
+  taifex_large_traders: '讀取大額交易人未沖銷部位',
+  find_swings: '找出波段高低點',
+  validate_wave_count: '驗證波浪計數',
+  project_wave_targets: '推算波浪目標價',
+});
 
 /**
  * 客戶端強制攔截確認的破壞性操作清單（不依賴遠端標記，保障使用者圖表安全）
@@ -81,6 +119,36 @@ export const COPILOT_TOOLS = [
     },
   },
   {
+    name: 'compute_indicators',
+    description:
+      '在本地以 JavaScript 對圖表 K 線精確計算常用技術指標（不會在 TradingView 上新增指標），只回傳最新值與訊號。' +
+      '可用名稱：' +
+      Object.entries(INDICATORS)
+        .map(([k, v]) => `${k}＝${v.label}`)
+        .join('；') +
+      '。names 省略時回傳預設組（lss、rsi、macd、bollinger、ma、supertrend、adx）；傳 "all" 為全部（輸出過長時會自動截短並列出 omitted）。' +
+      'LSS 與 pivots 以「日線／交易日」計算：日內時框會依 UTC 日期彙整並於 notes 註明。LSS 價位可直接交給 draw_hline／draw_batch 畫線。',
+    parameters: {
+      type: 'object',
+      properties: {
+        names: {
+          type: 'array',
+          items: { type: 'string', enum: [...INDICATOR_NAMES, 'all'] },
+          description: '要計算的指標名稱清單。',
+        },
+        count: {
+          type: 'integer',
+          description: '納入計算的近期 K 線數量（預設 500，範圍 100～500；EMA200、一目均衡表需要較多根數）。',
+        },
+        params: {
+          type: 'object',
+          description: '選填：覆寫指標參數（例如 rsi_period、bb_period、ma_periods、session_offset_minutes），未填用預設值。',
+          properties: indicatorParamsSchema(),
+        },
+      },
+    },
+  },
+  {
     name: 'get_ohlcv_bars',
     description:
       '直接從當前圖表記憶體讀取最近 N 根 K 線的原始 OHLCV 數據（time 為 Unix 秒）。若只需統計摘要可傳 summary: true。',
@@ -117,7 +185,7 @@ export const COPILOT_TOOLS = [
   {
     name: 'draw_batch',
     description:
-      '【推薦優先使用】毫秒級一次在圖表上批次畫出多個標記（水平支撐壓力線、帶中文標籤的支撐壓力矩形區間、趨勢線、斐波那契回撤、多空盈虧比倉位框）。所有物件皆鎖定不干擾雲端存檔，瞬間完成繪製。',
+      '【推薦優先使用】毫秒級一次在圖表上批次畫出多個標記（水平支撐壓力線、帶中文標籤的支撐壓力矩形區間、趨勢線、斐波那契回撤、多空盈虧比倉位框）。所有物件皆鎖定不干擾雲端存檔，瞬間完成繪製。錨點時間會自動以更細時框（1D、60m、15m）的 K 棒細化為真實高低點時間並在細時框建立（切到 15m／30m／45m 也落在正確 K 棒），且圖形僅在不小於其精度的時框顯示；參數 refine_anchors:false 可停用。',
     parameters: {
       type: 'object',
       properties: {
@@ -214,7 +282,7 @@ export const COPILOT_TOOLS = [
   },
   {
     name: 'create_multipoint_shape',
-    description: '繪製多錨點圖形，例如 rectangle（支撐壓力矩形區間）、trend_line（趨勢線）、ray（射線）或 parallel_channel（平行通道）。',
+    description: '繪製多錨點圖形，例如 rectangle（支撐壓力矩形區間）、trend_line（趨勢線）、ray（射線）或 parallel_channel（平行通道）。錨點時間會自動以更細時框（1D、60m、15m）的 K 棒細化為真實高低點時間並在細時框建立（切到 15m／30m／45m 也落在正確 K 棒），且圖形僅在不小於其精度的時框顯示；參數 refine_anchors:false 可停用。',
     parameters: {
       type: 'object',
       properties: {
@@ -238,6 +306,10 @@ export const COPILOT_TOOLS = [
           type: 'string',
           description: '當 shape 為 rectangle 時，自動標註在區間正中央的標籤文字。',
         },
+        text: {
+          type: 'string',
+          description: '（選填）圖形上顯示的繁體中文標籤文字，例如「日線壓力帶」、「上升趨勢線」。',
+        },
         overrides: {
           type: 'object',
           description: '樣式覆寫，如 { color: "#089981", linecolor: "#089981", linewidth: 2 }。',
@@ -248,7 +320,7 @@ export const COPILOT_TOOLS = [
   },
   {
     name: 'draw_fib',
-    description: '在兩個波段錨點之間繪製斐波那契回撤（fib_retracement）。',
+    description: '在兩個波段錨點之間繪製斐波那契回撤（fib_retracement）。錨點時間會自動以更細時框（1D、60m、15m）的 K 棒細化為真實高低點時間並在細時框建立（切到 15m／30m／45m 也落在正確 K 棒），且圖形僅在不小於其精度的時框顯示；參數 refine_anchors:false 可停用。',
     parameters: {
       type: 'object',
       properties: {
@@ -353,7 +425,7 @@ export const COPILOT_TOOLS = [
   },
   {
     name: 'set_resolution',
-    description: '切換當前圖表的時間週期（例如 "1", "5", "15", "60", "240", "1D", "1W"）。單輪對話限切換 3 次。',
+    description: '切換當前圖表的時間週期（例如 "1", "5", "15", "60", "240", "1D", "1W"）。單輪對話限切換 9 次（最多 9 個時框）。',
     parameters: {
       type: 'object',
       properties: {
@@ -368,6 +440,93 @@ export const COPILOT_TOOLS = [
     parameters: { type: 'object', properties: {} },
   },
 ];
+
+// ─────────────────────────────────────────────────────────────
+// 進階分析工具（src/lib/analysis/*）：併入 Copilot 工具清單（Pine 模式不含）
+// 與既有工具重名者略過，名稱須符合各家 API 限制。
+// ─────────────────────────────────────────────────────────────
+const ANALYSIS_MODULES = [
+  backtestTools, calendarTools, cryptoTools, patternsTools, planTools,
+  popularTools, riskTools, taifexTools, wavesTools,
+];
+const TOOL_NAME_RE = /^[a-zA-Z0-9_-]{1,64}$/;
+
+/** name -> 模組（含 runTool） */
+export const ANALYSIS_ROUTE = new Map();
+export const ANALYSIS_TOOLS = [];
+{
+  const taken = new Set(COPILOT_TOOLS.map((t) => t.name));
+  for (const mod of ANALYSIS_MODULES) {
+    for (const def of mod.TOOL_DEFS || []) {
+      if (!def || !TOOL_NAME_RE.test(def.name) || taken.has(def.name)) continue;
+      taken.add(def.name);
+      ANALYSIS_ROUTE.set(def.name, mod);
+      ANALYSIS_TOOLS.push({ name: def.name, description: def.description, parameters: def.parameters });
+    }
+  }
+  COPILOT_TOOLS.push(...ANALYSIS_TOOLS);
+}
+
+const ANALYSIS_MAX_RESULT_CHARS = 6000;
+
+/**
+ * 建立分析模組的 ctx 並執行；任何錯誤都轉成工具結果，不會丟出。
+ * ctx = { getBars(count, resolution?), getSymbolInfo(), fetch, now }
+ */
+async function runAnalysisTool(name, args, execOnChart) {
+  const mod = ANALYSIS_ROUTE.get(name);
+  let infoPromise = null;
+  const getSymbolInfo = () => {
+    if (!infoPromise) {
+      infoPromise = (async () => {
+        const si = await execOnChart('get_symbol_interval', {});
+        if (!si || si.status === 'error') return { symbol: '', resolution: '' };
+        return { symbol: si.result?.symbol || '', resolution: si.result?.interval || '' };
+      })();
+    }
+    return infoPromise;
+  };
+  const ctx = {
+    getBars: async (count, resolution) => {
+      if (resolution) {
+        const info = await getSymbolInfo();
+        if (info.resolution && String(resolution) !== String(info.resolution)) {
+          throw new Error(`只能讀取目前圖表時框 ${info.resolution} 的 K 線（要求 ${resolution}）；請先用 set_resolution 切換。`);
+        }
+      }
+      const n = Math.min(Math.max(Math.trunc(Number(count)) || 100, 1), 500);
+      const r = await execOnChart('get_ohlcv_bars', { count: n });
+      if (!r || r.status === 'error' || !Array.isArray(r.result?.bars)) {
+        throw new Error(r?.result?.error || '無法讀取圖表 K 線');
+      }
+      return r.result.bars;
+    },
+    getSymbolInfo,
+    fetch: (...a) => globalThis.fetch(...a),
+    now: () => Date.now(),
+  };
+  try {
+    const result = await mod.runTool(name, args, ctx);
+    if (result === undefined || result === null || typeof result !== 'object') {
+      return { status: 'ok', result: { value: result ?? null } };
+    }
+    const bad = Boolean(result.error) || result.ok === false;
+    let out = result;
+    try {
+      if (JSON.stringify(result).length > ANALYSIS_MAX_RESULT_CHARS) {
+        out = {
+          truncated: true,
+          summary: result.summary || '結果過長，已截斷。',
+          warnings: Array.isArray(result.warnings) ? result.warnings : [],
+          ...(result.error ? { error: result.error } : {}),
+        };
+      }
+    } catch (_) { /* 無法序列化時原樣回傳 */ }
+    return { status: bad ? 'error' : 'ok', result: out };
+  } catch (err) {
+    return { status: 'error', result: { error: `${name} 執行失敗：${err?.message || err}` } };
+  }
+}
 
 export const PINE_TOOLS = [
   {
@@ -443,12 +602,19 @@ function sleep(ms) {
 /**
  * 建立單次對話回合的工具執行調度器（內建防封號頻率保護與客戶端破壞性確認）
  */
-export function createTurnToolExecutor({ execOnChart, confirmDestructive, onRequestConfirm }) {
-  let chartSwitchCount = 0;
+export function createTurnToolExecutor({ execOnChart, confirmDestructive, onRequestConfirm, learning }) {
+  // 商品與時框分開計數：商品最多 3 次；時框最多 9 次（支援一次分析 9 個時框）
+  const MAX_SYMBOL_SWITCHES = 3;
+  const MAX_RESOLUTION_SWITCHES = 9;
+  let symbolSwitchCount = 0;
+  let resolutionSwitchCount = 0;
   let lastSwitchAt = 0;
   let pineCheckCount = 0;
 
   return async function executeTool(name, args = {}) {
+    // args 可能是 null／非物件（模型送出壞 JSON 時），一律當成空物件
+    if (args === null || typeof args !== 'object' || Array.isArray(args)) args = {};
+
     // 1. 客戶端強制確認破壞性操作
     if (confirmDestructive && DESTRUCTIVE_TOOLS.has(name)) {
       const approved = await onRequestConfirm?.(getToolLabel(name), args);
@@ -462,12 +628,14 @@ export function createTurnToolExecutor({ execOnChart, confirmDestructive, onRequ
 
     // 2. 防封號安全限流閥：限制單輪對話切換商品／時框次數與最小間隔
     if (name === 'change_symbol' || name === 'set_resolution') {
-      if (chartSwitchCount >= 3) {
+      const isSymbol = name === 'change_symbol';
+      const used = isSymbol ? symbolSwitchCount : resolutionSwitchCount;
+      const limit = isSymbol ? MAX_SYMBOL_SWITCHES : MAX_RESOLUTION_SWITCHES;
+      if (used >= limit) {
         return {
           status: 'error',
           result: {
-            error:
-              '已達單輪對話安全限流上限（最多切換 3 次商品或時框，以保護使用者的 TradingView 帳號不觸發反爬蟲風控）。請根據目前已取得的數據完成分析。',
+            error: `已達單輪對話安全限流上限（最多切換 ${limit} 次${isSymbol ? '商品' : '時框'}，以保護使用者的 TradingView 帳號不觸發反爬蟲風控）。請根據目前已取得的數據完成分析。`,
           },
         };
       }
@@ -475,7 +643,8 @@ export function createTurnToolExecutor({ execOnChart, confirmDestructive, onRequ
       if (lastSwitchAt > 0 && elapsed < 1500) {
         await sleep(1500 - elapsed);
       }
-      chartSwitchCount++;
+      if (isSymbol) symbolSwitchCount++;
+      else resolutionSwitchCount++;
       lastSwitchAt = Date.now();
     }
 
@@ -510,7 +679,44 @@ export function createTurnToolExecutor({ execOnChart, confirmDestructive, onRequ
       return { status: computed.error ? 'error' : 'ok', result: computed };
     }
 
+    if (name === 'compute_indicators') {
+      const count = Math.min(Math.max(Number(args.count) || 500, 100), 500);
+      const barRes = await execOnChart('get_ohlcv_bars', { count });
+      if (barRes.status === 'error' || !Array.isArray(barRes.result?.bars)) {
+        return barRes;
+      }
+      let interval = '';
+      try {
+        const si = await execOnChart('get_symbol_interval', {});
+        if (si?.status !== 'error') interval = si?.result?.interval || '';
+      } catch (_) {}
+      const computed = computeIndicators(barRes.result.bars, { names: args.names, params: args.params, interval });
+      return { status: computed.error ? 'error' : 'ok', result: computed };
+    }
+
+    // 3a. 進階分析模組（src/lib/analysis/*）：依名稱路由到模組 runTool，錯誤轉成工具結果
+    if (ANALYSIS_ROUTE.has(name)) {
+      return runAnalysisTool(name, args, execOnChart);
+    }
+
+    // 3b. 自我學習：record_forecast 由本地記錄（不送到頁面）；繪製倉位框時旁觀以便自動補記
+    if (learning && name === 'record_forecast') {
+      try {
+        return await learning.recordForecast(args);
+      } catch (err) {
+        return { status: 'error', result: { error: `預測記錄失敗：${err?.message || err}` } };
+      }
+    }
+
     // 4. 其餘工具交由 TradingView 頁面內的 page-bridge 毫秒級執行
-    return execOnChart(name, args);
+    const chartOut = await execOnChart(name, args);
+    if (learning && (name === 'draw_position' || name === 'draw_batch')) {
+      try {
+        await learning.observeTool(name, args, chartOut);
+      } catch (_) {
+        /* 學習功能失敗不影響繪圖結果 */
+      }
+    }
+    return chartOut;
   };
 }

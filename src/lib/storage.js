@@ -126,7 +126,134 @@ export const PROVIDER_PRESETS = {
     keyOptional: false,
     hint: '透過單一 OrcaRouter 金鑰存取 200+ 模型（零加價、隱私不記錄），支援 orcarouter/auto 智慧路由與自動故障切換。',
   },
+  cli: {
+    id: 'cli',
+    name: '訂閱制（本機 CLI）',
+    protocol: 'cli',
+    defaultBaseUrl: '',
+    defaultModel: '',
+    suggestedModels: [],
+    placeholderUrl: '',
+    placeholderKey: '',
+    keyOptional: true,
+    hint: '用已登入的官方 CLI，免 API Key；工具呼叫耗訂閱額度。',
+  },
 };
+
+/**
+ * 訂閱制（本機 CLI）可選的廠商。defaultModel 空字串＝使用 CLI 自己的預設模型。
+ * 之後要加廠商只需在此新增一筆並讓 helper 支援。
+ */
+export const CLI_VENDORS = {
+  claude: {
+    label: 'Claude',
+    cliBin: 'claude',
+    models: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'],
+    defaultModel: 'claude-opus-5-5',
+    efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    defaultEffort: 'high',
+    tos: '用自己的 Claude 訂閱，工具呼叫會耗用訂閱額度。',
+    tosWarn: false,
+    loginCmd: 'claude',
+    loginSteps: '在終端機執行 claude 一次，再輸入 /login 完成登入。',
+  },
+  codex: {
+    label: 'ChatGPT',
+    cliBin: 'codex',
+    models: ['gpt-5.6-luna'],
+    defaultModel: 'gpt-5.6-luna',
+    efforts: ['low', 'medium', 'high', 'xhigh'],
+    defaultEffort: 'high',
+    tos: '廠商對自動化使用訂閱的規定不明，請自行評估帳號風險。',
+    tosWarn: true,
+    loginCmd: 'codex login',
+    loginSteps: '在終端機執行 codex login，以 ChatGPT 帳號登入。',
+  },
+  agy: {
+    label: 'Gemini（Antigravity）',
+    cliBin: 'agy',
+    models: ['gemini-4-hydrogen'],
+    defaultModel: 'gemini-4-hydrogen',
+    efforts: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
+    defaultEffort: 'high',
+    tos: '廠商對自動化使用訂閱的規定不明，請自行評估帳號風險。',
+    tosWarn: true,
+    loginCmd: '%LOCALAPPDATA%\\agy\\bin\\agy.exe',
+    loginSteps: '執行一次 %LOCALAPPDATA%\\agy\\bin\\agy.exe，並以 Google 帳號登入。',
+  },
+};
+
+/** 舊版曾存過的廠商代號 → 現行代號（gemini 現在對應 Antigravity CLI） */
+const CLI_VENDOR_ALIASES = { gemini: 'agy' };
+
+/** 任何輸入 → 有效的 CLI 廠商代號；無法辨識回傳 'claude' */
+export function resolveCliVendorId(v) {
+  const id = CLI_VENDOR_ALIASES[v] || v;
+  return Object.prototype.hasOwnProperty.call(CLI_VENDORS, id) ? id : 'claude';
+}
+
+/** 舊版存過的 Claude 別名 / 被拒的模型 → 現行可用模型（只在載入設定時遷移） */
+const CLI_LEGACY_MODELS = {
+  claude: { opus: 'claude-opus-5-5', sonnet: 'claude-sonnet-5-5', haiku: 'claude-haiku-5-5' },
+  codex: { 'gpt-6-luna': 'gpt-5.6-luna' },
+};
+
+/** 該廠商的有效強度；無效或不在該廠商清單內的值一律回到 high（或該廠商預設） */
+export function clampCliEffort(vendorId, value) {
+  const v = CLI_VENDORS[resolveCliVendorId(vendorId)];
+  return v.efforts.includes(value) ? value : v.defaultEffort;
+}
+
+/**
+ * 某廠商目前要用的模型：profile.models[vendor] → （舊格式）profile.model 僅限該 profile 的 cliVendor → 廠商預設。
+ * 自訂模型（任意字串）原樣保留。
+ */
+export function cliModelOf(profile, vendorId) {
+  const id = resolveCliVendorId(vendorId);
+  const models = profile?.models;
+  if (models && typeof models === 'object') {
+    const m = typeof models[id] === 'string' ? models[id].trim() : '';
+    return m || CLI_VENDORS[id].defaultModel;
+  }
+  if (resolveCliVendorId(profile?.cliVendor) === id) {
+    const legacy = typeof profile?.model === 'string' ? profile.model.trim() : '';
+    if (legacy) return legacy;
+  }
+  return CLI_VENDORS[id].defaultModel;
+}
+
+/** 某廠商目前的強度：profile.efforts[vendor] → 全域 reasoningEffort（舊格式沿用，會被夾到該廠商清單）→ 預設 */
+export function cliEffortOf(profile, vendorId, globalEffort) {
+  const id = resolveCliVendorId(vendorId);
+  const efforts = profile?.efforts;
+  const raw = efforts && typeof efforts === 'object' && efforts[id] !== undefined ? efforts[id] : globalEffort;
+  return clampCliEffort(id, raw);
+}
+
+/** 補齊 / 遷移 cli profile：cliVendor、models{}、efforts{}；model 永遠鏡射目前廠商的模型 */
+function normalizeCliProfile(prof, globalEffort) {
+  const out = { ...prof };
+  const vendor = resolveCliVendorId(prof?.cliVendor);
+  const hadModels = prof?.models && typeof prof.models === 'object';
+  const models = {};
+  const efforts = {};
+  for (const id of Object.keys(CLI_VENDORS)) {
+    let m = '';
+    if (hadModels && typeof prof.models[id] === 'string') m = prof.models[id].trim();
+    else if (!hadModels && id === vendor && typeof prof?.model === 'string') m = prof.model.trim();
+    m = CLI_LEGACY_MODELS[id]?.[m] || m;
+    models[id] = m || CLI_VENDORS[id].defaultModel;
+    const e = prof?.efforts && typeof prof.efforts === 'object' ? prof.efforts[id] : undefined;
+    efforts[id] = clampCliEffort(id, e === undefined ? globalEffort : e);
+  }
+  out.cliVendor = vendor;
+  out.models = models;
+  out.efforts = efforts;
+  out.model = models[vendor];
+  // 直連 Anthropic（略過本機代理）：預設開；只有明確 false 才關
+  out.bypassLocalProxy = prof?.bypassLocalProxy !== false;
+  return out;
+}
 
 export const TEMPLATE_CATEGORIES = {
   read: '讀圖',
@@ -403,6 +530,12 @@ export const DEFAULT_TEMPLATES = {
   ],
 };
 
+export const REASONING_EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
+
+function normalizeEffort(v) {
+  return REASONING_EFFORT_LEVELS.includes(v) ? v : 'high';
+}
+
 function createDefaultApiConfig() {
   const profiles = {};
   for (const [id, preset] of Object.entries(PROVIDER_PRESETS)) {
@@ -412,10 +545,12 @@ function createDefaultApiConfig() {
       apiKey: '',
       model: preset.defaultModel,
     };
+    if (id === 'cli') profiles[id] = normalizeCliProfile({ ...profiles[id], cliVendor: 'claude' }, 'high');
   }
   return {
     activeProvider: 'custom',
     temperature: 0.2,
+    reasoningEffort: 'high',
     profiles,
   };
 }
@@ -429,7 +564,11 @@ export async function getApiConfig() {
   const mergedProfiles = { ...def.profiles };
   if (saved.profiles && typeof saved.profiles === 'object') {
     for (const [id, prof] of Object.entries(saved.profiles)) {
-      if (mergedProfiles[id]) {
+      if (id === 'cli' && mergedProfiles.cli) {
+        // 不繼承預設的 models/efforts/model，才能把舊格式（單一 model、全域強度）正確遷移
+        const { models: _m, efforts: _e, model: _d, ...base } = mergedProfiles.cli;
+        mergedProfiles.cli = { ...base, ...prof };
+      } else if (mergedProfiles[id]) {
         mergedProfiles[id] = { ...mergedProfiles[id], ...prof };
       } else {
         mergedProfiles[id] = prof;
@@ -438,9 +577,13 @@ export async function getApiConfig() {
   }
 
   const activeProvider = PROVIDER_PRESETS[saved.activeProvider] ? saved.activeProvider : 'custom';
+  const reasoningEffort = normalizeEffort(saved.reasoningEffort);
+  // 訂閱制 profile：補齊 models{} / efforts{}（舊格式的單一 model / 全域強度在此遷移）
+  mergedProfiles.cli = normalizeCliProfile(mergedProfiles.cli, reasoningEffort);
   return {
     activeProvider,
     temperature: typeof saved.temperature === 'number' ? saved.temperature : 0.2,
+    reasoningEffort,
     profiles: mergedProfiles,
   };
 }
@@ -458,7 +601,7 @@ export function getActiveEndpoint(apiConfig) {
     apiKey: '',
     model: preset.defaultModel,
   };
-  return {
+  const endpoint = {
     providerId,
     providerName: preset.name,
     protocol: profile.protocol || preset.protocol,
@@ -466,11 +609,21 @@ export function getActiveEndpoint(apiConfig) {
     apiKey: (profile.apiKey || '').trim(),
     model: (profile.model || preset.defaultModel || '').trim(),
     temperature: typeof apiConfig?.temperature === 'number' ? apiConfig.temperature : 0.2,
+    reasoningEffort: normalizeEffort(apiConfig?.reasoningEffort),
     keyOptional: !!preset.keyOptional,
   };
+  if (providerId === 'cli') {
+    endpoint.protocol = 'cli';
+    endpoint.cliVendor = resolveCliVendorId(profile.cliVendor);
+    endpoint.model = cliModelOf(profile, endpoint.cliVendor);
+    endpoint.reasoningEffort = cliEffortOf(profile, endpoint.cliVendor, apiConfig?.reasoningEffort);
+    endpoint.bypassLocalProxy = profile.bypassLocalProxy !== false;
+  }
+  return endpoint;
 }
 
 export function isEndpointConfigured(endpoint) {
+  if (endpoint.protocol === 'cli') return !!CLI_VENDORS[endpoint.cliVendor];
   if (!endpoint.baseUrl || !endpoint.model) return false;
   if (!endpoint.apiKey) {
     // 本地端點（如 Ollama / LM Studio）允許免填 API Key

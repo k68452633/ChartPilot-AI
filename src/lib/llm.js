@@ -5,6 +5,7 @@
  *   2. 'anthropic' — Anthropic Claude 原生 /v1/messages 端點（含相容代理）
  *   3. 'gemini'    — Google Gemini 原生 /v1beta/models/{model}:streamGenerateContent 端點
  */
+import { streamCliTurn, testCliConnection } from './cli-bridge.js';
 
 /**
  * 智慧解析實際請求 URL（自動處理使用者是否填寫 /v1 或完整路徑）
@@ -110,6 +111,92 @@ function bareModelName(model) {
  */
 function isClaudeNoSamplingModel(model) {
   return /claude-(opus|sonnet|haiku|fable|mythos)-(4[-.][7-9]|[5-9])/i.test(bareModelName(model));
+}
+
+/** 新一代 Claude 代理請求的 max_tokens 下限（思考 + 工具呼叫 + 文字共用；已啟用串流，不會觸發 HTTP 逾時） */
+const CLAUDE_AGENT_MIN_MAX_TOKENS = 32000;
+/** 思考強度 xhigh / max 時的輸出額度下限（思考量大，額度太小會在思考中途被截斷） */
+const DEEP_EFFORT_MIN_MAX_TOKENS = 64000;
+
+// ── 模型強度（思考深度）：使用者在設定頁選 low / medium / high / xhigh / max，預設 high ──
+const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
+
+function normalizeEffortLevel(level) {
+  return EFFORT_LEVELS.includes(level) ? level : 'high';
+}
+
+/** 把強度夾到該模型支援的等級內（取不超過所選等級的最高支援值） */
+function clampEffort(level, allowed) {
+  const want = EFFORT_LEVELS.indexOf(normalizeEffortLevel(level));
+  let best = allowed[0];
+  for (const a of allowed) {
+    if (EFFORT_LEVELS.indexOf(a) <= want) best = a;
+  }
+  return best;
+}
+
+function isDeepEffort(level) {
+  return level === 'xhigh' || level === 'max';
+}
+
+/** 依強度與是否送出思考參數，算出建議的輸出額度（連線測試等 < 1024 的小請求維持原值） */
+function effortMaxTokens(maxTokens, level) {
+  if (!(maxTokens >= 1024)) return maxTokens;
+  return Math.max(maxTokens, isDeepEffort(level) ? DEEP_EFFORT_MIN_MAX_TOKENS : CLAUDE_AGENT_MIN_MAX_TOKENS);
+}
+
+/**
+ * OpenAI 相容協定（OpenAI / OpenRouter / DeepSeek）的思考強度欄位。
+ * 回傳 { fields, level }；不支援思考強度的模型回傳 fields = null（不送任何欄位，避免 400）。
+ */
+function openAiReasoningFields(endpoint, url) {
+  const level = normalizeEffortLevel(endpoint.reasoningEffort);
+  const bare = bareModelName(endpoint.model).toLowerCase();
+  const isOpenAiReasoning = /^(o\d|gpt-([5-9]|\d{2,}))/.test(bare);
+  const isGeminiThinking = /^gemini-(([4-9]|\d{2,})|3\.[5-9])/.test(bare);
+  const isDeepSeekThinking = /^deepseek-(v4|reasoner)/.test(bare);
+
+  if (/openrouter\.ai/i.test(url)) {
+    // OpenRouter 統一用 reasoning.effort，模型不支援的等級會自動對應到最接近的等級
+    if (isClaudeNoSamplingModel(bare) || isOpenAiReasoning || isGeminiThinking || isDeepSeekThinking) {
+      return { fields: { reasoning: { effort: level } }, level };
+    }
+    return { fields: null, level };
+  }
+  if (isDeepSeekThinking || /deepseek\.com/i.test(url)) {
+    if (!isDeepSeekThinking) return { fields: null, level };
+    // DeepSeek 只有 low / high / max
+    const ds = level === 'low' ? 'low' : level === 'max' ? 'max' : 'high';
+    return { fields: { reasoning_effort: ds }, level: ds };
+  }
+  if (/^gpt-([6-9]|\d{2,})/.test(bare)) {
+    return { fields: { reasoning_effort: level }, level };
+  }
+  if (isOpenAiReasoning) {
+    // gpt-5 / o 系列只確定支援 low / medium / high
+    const v = clampEffort(level, ['low', 'medium', 'high']);
+    return { fields: { reasoning_effort: v }, level: v };
+  }
+  return { fields: null, level };
+}
+
+/** Gemini 原生協定的 thinkingLevel（Gemini 3.5 以後；舊版用 thinkingBudget，不送） */
+function geminiThinkingLevel(endpoint) {
+  const bare = bareModelName(endpoint.model).replace(/^models\//, '').toLowerCase();
+  if (!/^gemini-(([4-9]|\d{2,})|3\.[5-9])/.test(bare)) return null;
+  const allowed = /^gemini-4-(neon|hydrogen)/.test(bare)
+    ? ['low', 'medium', 'high', 'xhigh']
+    : ['low', 'medium', 'high'];
+  return clampEffort(endpoint.reasoningEffort, allowed);
+}
+
+/** 回覆因 max_tokens 被截斷且含有未完成的工具呼叫時，拋出明確錯誤，避免以空參數執行工具 */
+function assertAnthropicNotTruncated(stopReason, hasToolUse, maxTokens) {
+  if (stopReason === 'max_tokens' && hasToolUse) {
+    throw new Error(
+      `Claude 回覆超過 max_tokens（${maxTokens}）上限，工具呼叫參數被截斷，已停止執行。請縮小單次要求的範圍（例如分批繪製）後再試。`
+    );
+  }
 }
 
 /**
@@ -331,6 +418,7 @@ export async function streamChatTurn({
   onTextDelta,
   onThinkingDelta,
 }) {
+  if (endpoint?.protocol === 'cli') return streamCliTurn({ endpoint, systemPrompt, history, signal, onTextDelta, onThinkingDelta });
   const protocol = endpoint.protocol || 'openai';
   if (protocol === 'anthropic') {
     return streamAnthropicTurn({
@@ -409,6 +497,20 @@ async function streamOpenAiTurn({
       delete body.temperature;
     }
   }
+  // 模型強度：只對支援的推理模型送出；同時放寬輸出額度，避免思考吃光額度導致工具呼叫被截斷
+  const reasoning = openAiReasoningFields(endpoint, url);
+  // 連線測試等極小額度請求（< 1024）不送強度，避免額度不足被拒
+  if (reasoning.fields && maxTokens >= 1024) {
+    Object.assign(body, reasoning.fields);
+    const isDeepSeek = 'reasoning_effort' in reasoning.fields && /^deepseek/i.test(bareModel);
+    if (!isDeepSeek) {
+      if ('max_completion_tokens' in body) {
+        body.max_completion_tokens = effortMaxTokens(body.max_completion_tokens, reasoning.level);
+      } else {
+        body.max_tokens = effortMaxTokens(body.max_tokens, reasoning.level);
+      }
+    }
+  }
 
   if (Array.isArray(tools) && tools.length > 0) {
     body.tools = tools.map((t) => ({
@@ -474,10 +576,17 @@ async function streamOpenAiTurn({
             : safeJsonParse(tc.function?.arguments, {}),
       }))
       .filter((tc) => tc.name);
-    return { text: fullText, thinking: fullThinking, toolCalls };
+    return {
+      text: fullText,
+      thinking: fullThinking,
+      toolCalls,
+      stopReason: data?.choices?.[0]?.finish_reason || null,
+      maxTokens: body.max_tokens ?? body.max_completion_tokens,
+    };
   }
 
   let activeFallbackKey = 'idx_0';
+  let openAiFinishReason = null;
 
   for await (const evt of parseSseStream(res.body, signal)) {
     const raw = evt.data.trim();
@@ -492,6 +601,8 @@ async function streamOpenAiTurn({
       throw new Error(chunk.error.message || JSON.stringify(chunk.error));
     }
 
+    const finish = chunk?.choices?.[0]?.finish_reason;
+    if (finish) openAiFinishReason = finish;
     const delta = chunk?.choices?.[0]?.delta;
     if (!delta) continue;
 
@@ -555,7 +666,13 @@ async function streamOpenAiTurn({
     }))
     .filter((tc) => tc.name);
 
-  return { text: fullText, thinking: fullThinking, toolCalls };
+  return {
+    text: fullText,
+    thinking: fullThinking,
+    toolCalls,
+    stopReason: openAiFinishReason,
+    maxTokens: body.max_tokens ?? body.max_completion_tokens,
+  };
 }
 
 async function streamAnthropicTurn({
@@ -587,6 +704,19 @@ async function streamAnthropicTurn({
   };
   if (isClaudeNoSamplingModel(endpoint.model)) {
     delete body.temperature;
+    // 新一代 Claude（Opus 4.7+ / 5.x 等）思考與輸出共用 max_tokens，8192 容易在工具呼叫 JSON 寫到一半時被截斷。
+    // 連線測試等極小額度請求（< 1024）維持原值。
+    if (maxTokens >= 1024) {
+      body.max_tokens = Math.max(maxTokens, CLAUDE_AGENT_MIN_MAX_TOKENS);
+    }
+    // 這些模型預設 display 為 "omitted"，思考期間不會串流任何內容，畫面看起來像卡住；改為回傳思考摘要。
+    body.thinking = { type: 'adaptive', display: 'summarized' };
+    // 模型強度（Opus 5.5 / Haiku 5.5 預設只有 medium）；xhigh / max 需要至少 64000 的輸出額度
+    const effort = normalizeEffortLevel(endpoint.reasoningEffort);
+    if (maxTokens >= 1024) body.output_config = { effort };
+    if (maxTokens >= 1024 && isDeepEffort(effort)) {
+      body.max_tokens = Math.max(body.max_tokens, DEEP_EFFORT_MIN_MAX_TOKENS);
+    }
   }
   if (systemPrompt) {
     body.system = systemPrompt;
@@ -633,8 +763,11 @@ async function streamAnthropicTurn({
         });
       }
     }
-    return { text: fullText, thinking: fullThinking, toolCalls };
+    assertAnthropicNotTruncated(data?.stop_reason, toolCalls.length > 0, body.max_tokens);
+    return { text: fullText, thinking: fullThinking, toolCalls, stopReason: data?.stop_reason || null, maxTokens: body.max_tokens };
   }
+
+  let stopReason = null;
 
   for await (const evt of parseSseStream(res.body, signal)) {
     const raw = evt.data.trim();
@@ -679,8 +812,16 @@ async function streamAnthropicTurn({
           blk.jsonText += d.partial_json;
         }
       }
+    } else if (payload.type === 'message_delta') {
+      if (payload.delta?.stop_reason) stopReason = payload.delta.stop_reason;
     }
   }
+
+  assertAnthropicNotTruncated(
+    stopReason,
+    [...blocks.values()].some((b) => b.type === 'tool_use'),
+    body.max_tokens
+  );
 
   const toolCalls = [];
   for (const blk of blocks.values()) {
@@ -696,7 +837,7 @@ async function streamAnthropicTurn({
     }
   }
 
-  return { text: fullText, thinking: fullThinking, toolCalls };
+  return { text: fullText, thinking: fullThinking, toolCalls, stopReason, maxTokens: body.max_tokens };
 }
 
 async function streamGeminiTurn({
@@ -727,6 +868,12 @@ async function streamGeminiTurn({
   // Gemini 4 系列忽略 temperature，超出範圍會回 400，直接不送
   if (/^gemini-([4-9]|\d{2,})/i.test(bareModelName(endpoint.model).replace(/^models\//, ''))) {
     delete body.generationConfig.temperature;
+  }
+  // 模型強度：Gemini 用 thinkingLevel（思考與輸出共用 maxOutputTokens，一併放寬）
+  const thinkingLevel = geminiThinkingLevel(endpoint);
+  if (thinkingLevel && maxTokens >= 1024) {
+    body.generationConfig.thinkingConfig = { thinkingLevel: thinkingLevel.toUpperCase() };
+    body.generationConfig.maxOutputTokens = effortMaxTokens(maxTokens, thinkingLevel);
   }
   if (systemPrompt) {
     body.systemInstruction = {
@@ -812,6 +959,7 @@ async function streamGeminiTurn({
  * 測試 API 端點連線是否正常
  */
 export async function testEndpointConnection(endpoint) {
+  if (endpoint?.protocol === 'cli') return testCliConnection(endpoint);
   const startedAt = Date.now();
   const resolvedUrl = resolveApiEndpointUrl(endpoint.protocol, endpoint.baseUrl, endpoint.model, true);
   try {

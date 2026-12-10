@@ -4,6 +4,12 @@
 
 import {
   PROVIDER_PRESETS,
+  CLI_VENDORS,
+  REASONING_EFFORT_LEVELS,
+  resolveCliVendorId,
+  clampCliEffort,
+  cliModelOf,
+  cliEffortOf,
   getApiConfig,
   saveApiConfig,
   getActiveEndpoint,
@@ -25,9 +31,18 @@ import {
   saveLocalDrawingsForSymbol,
 } from '../lib/storage.js';
 import { resolveApiEndpointUrl, testEndpointConnection } from '../lib/llm.js';
+import { cliErrorText, checkCliVersion, runCliUpdate } from '../lib/cli-bridge.js';
 import { runAgentTurn } from '../lib/agent.js';
+import {
+  createMonitor,
+  parseInterval,
+  intervalWarnings,
+  formatCountdown,
+  MONITOR_SESSION_ID,
+} from '../lib/monitor.js';
 import { buildTranscriptToPinePrompt } from '../lib/prompts.js';
 import { renderMarkdown, escapeHtml } from '../lib/markdown.js';
+import { initLearningPanel } from './learning-panel.js';
 
 // ── 訊息操作列圖示（S3 存成範本 / C1 複製 / R1 重新生成）──────
 const ICON_MSG_SAVE = `<svg viewBox="0 0 24 24" fill="none" width="14" height="14" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M14 2v6h6M12 11v6M9 14h6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>`;
@@ -166,10 +181,38 @@ const el = {
   modelInput: document.getElementById('cp-model-input'),
   modelChips: document.getElementById('cp-model-chips'),
   testResult: document.getElementById('cp-test-result'),
+  protoGroup: document.getElementById('cp-proto-group'),
+  urlGroup: document.getElementById('cp-url-group'),
+  keyGroup: document.getElementById('cp-key-group'),
+  modeToggle: document.getElementById('cp-mode-toggle'),
+  apiTabsGroup: document.getElementById('cp-api-tabs-group'),
+  modelGroup: document.getElementById('cp-model-group'),
+  cliStatus: document.getElementById('cp-cli-status'),
+  cliModel: document.getElementById('cp-cli-model'),
+  cliModelCustom: document.getElementById('cp-cli-model-custom'),
+  cliLoginSteps: document.getElementById('cp-cli-login-steps'),
+  cliGuide: document.getElementById('cp-cli-guide'),
+  cliGroup: document.getElementById('cp-cli-group'),
+  cliVendor: document.getElementById('cp-cli-vendor'),
+  cliWarning: document.getElementById('cp-cli-warning'),
+  cliInstall: document.getElementById('cp-cli-install'),
+  cliExtId: document.getElementById('cp-cli-ext-id'),
+  cliCopy: document.getElementById('cp-cli-copy'),
+  cliVersion: document.getElementById('cp-cli-version'),
+  cliUpdate: document.getElementById('cp-cli-update'),
+  cliUpdateText: document.getElementById('cp-cli-update-text'),
+  cliUpdateCmd: document.getElementById('cp-cli-update-cmd'),
+  cliUpdateCopy: document.getElementById('cp-cli-update-copy'),
+  cliUpdateBtn: document.getElementById('cp-cli-update-btn'),
+  cliUpdateCheck: document.getElementById('cp-cli-update-check'),
+  cliUpdateLog: document.getElementById('cp-cli-update-log'),
+  cliBypass: document.getElementById('cp-cli-bypass'),
+  cliProxyNote: document.getElementById('cp-cli-proxy-note'),
   prefConfirm: document.getElementById('cp-pref-confirm'),
   prefVerifyPine: document.getElementById('cp-pref-verify-pine'),
   tempSlider: document.getElementById('cp-temp-slider'),
   tempVal: document.getElementById('cp-temp-val'),
+  effortSelect: document.getElementById('cp-effort-select'),
   chatFontPresets: document.getElementById('cp-chat-font-presets'),
   chatFontSlider: document.getElementById('cp-chat-font-slider'),
   chatFontVal: document.getElementById('cp-chat-font-val'),
@@ -581,7 +624,13 @@ async function handleSaveToTvCloud() {
       return;
     }
     const r = res.result || {};
-    if (r.savedCount > 0) {
+    const errs = Array.isArray(r.errors) ? r.errors : [];
+    if (errs.length > 0) {
+      const first = errs[0];
+      const firstMsg = typeof first === 'string' ? first : `${first?.shape ? `${first.shape}：` : ''}${first?.error || ''}`;
+      const savedPart = r.savedCount > 0 ? `已存 ${r.savedCount} 個；` : '';
+      showDrawToast(`${savedPart}${errs.length} 個圖形未能存入雲端（仍保留為暫存）。${firstMsg}`, 'warn');
+    } else if (r.savedCount > 0) {
       showDrawToast(`✓ ${r.note || `已儲存 ${r.savedCount} 個繪圖至 TradingView`}`, r.cloudSaved ? 'ok' : 'warn');
     } else {
       showDrawToast(r.error || '目前圖表上沒有可儲存的 AI 繪圖。', 'warn');
@@ -649,20 +698,259 @@ function updateHeaderApiStatus() {
   const ep = getActiveEndpoint(apiConfig);
   const configured = isEndpointConfigured(ep);
   el.apiPillBtn.classList.toggle('unconfigured', !configured);
-  el.apiPillText.textContent = configured ? ep.model : '未設定 API';
+  el.apiPillText.textContent = configured ? (ep.protocol === 'cli' ? cliPillText(ep) : ep.model) : '未設定 API';
   el.setupCallout.hidden = configured;
+}
+
+// 訂閱制（本機 CLI）：header 小標籤「廠商 · 模型」、OpenAI 條款風險提示、helper 安裝指令
+function cliPillText(ep) {
+  const label = CLI_VENDORS[ep.cliVendor]?.label || 'CLI';
+  return ep.model ? `${label} · ${ep.model}` : label;
+}
+
+const EFFORT_LABELS = {
+  none: '無（不思考）',
+  low: '低（最快、最省）',
+  medium: '中',
+  high: '高（建議）',
+  xhigh: '很高',
+  max: '最高（最慢、最貴）',
+};
+const EFFORT_SHORT = { none: '無', low: '低', medium: '中', high: '高', xhigh: '很高', max: '最高' };
+const CLI_CUSTOM_MODEL = '__custom__';
+
+// 設定視窗的暫存狀態（只存在記憶體）：最近選的 API 供應商、目前畫面上顯示的 CLI 廠商、各廠商 helper 狀態
+let draftLastApiProvider = 'custom';
+let renderedCliVendor = 'claude';
+const cliStatusByVendor = {};
+// 各廠商的「版本／更新」狀態（只存在記憶體）：{ outdated, version, minVersion, command, busy, log, note, proxyNote }
+const cliUpdateByVendor = {};
+let cliUpdateAbort = null;
+
+/** 強度下拉選單：訂閱模式＝該廠商的有效清單；API 模式＝全域清單（REASONING_EFFORT_LEVELS 不變） */
+function fillEffortOptions(vendorId, selected) {
+  const levels = vendorId ? CLI_VENDORS[resolveCliVendorId(vendorId)].efforts : REASONING_EFFORT_LEVELS;
+  const fallback = vendorId ? clampCliEffort(vendorId, selected) : (levels.includes(selected) ? selected : 'high');
+  el.effortSelect.innerHTML = '';
+  for (const lv of levels) {
+    const o = document.createElement('option');
+    o.value = lv;
+    o.textContent = EFFORT_LABELS[lv] || lv;
+    el.effortSelect.appendChild(o);
+  }
+  el.effortSelect.value = fallback;
+}
+
+/** helper 狀態標籤：未檢查 / 檢查中 / ✓ / ✗（只存在記憶體，每次開設定視窗重置） */
+function renderCliStatus(vendorId) {
+  const st = cliStatusByVendor[vendorId] || { state: 'unknown', text: '未檢查', title: '' };
+  el.cliStatus.dataset.state = st.state;
+  el.cliStatus.textContent = st.text;
+  el.cliStatus.title = st.title || '';
+}
+
+function setCliStatus(vendorId, state, text, title = '') {
+  cliStatusByVendor[vendorId] = { state, text, title };
+  if (renderedCliVendor === vendorId) renderCliStatus(vendorId);
+}
+
+/** CLI 版本／更新區塊：版本過舊時顯示需要的版本、手動指令與「一鍵更新」 */
+function renderCliUpdate(vendorId) {
+  const u = cliUpdateByVendor[vendorId] || {};
+  const label = CLI_VENDORS[vendorId]?.label || 'CLI';
+  el.cliVersion.hidden = !u.version;
+  el.cliVersion.textContent = u.version ? `已安裝 ${label} 版本：${u.version}` : '';
+  el.cliUpdate.hidden = !(u.outdated || u.busy || u.note);
+  el.cliUpdateText.classList.toggle('cp-warn', !!u.outdated);
+  el.cliUpdateText.textContent = u.busy
+    ? u.note || '更新中…（可能需要一兩分鐘）'
+    : u.note ||
+      (u.outdated ? `${label} 版本過舊（${u.version || '未知'}），此模型需要 ${u.minVersion || '較新版本'} 或更新版本。` : '');
+  el.cliUpdateCmd.value = u.command || '';
+  el.cliUpdateCopy.disabled = !u.command;
+  el.cliUpdateBtn.hidden = !(u.outdated || u.busy);
+  el.cliUpdateBtn.disabled = !!u.busy;
+  el.cliUpdateCheck.disabled = !!u.busy;
+  el.cliUpdateLog.hidden = !u.log;
+  el.cliUpdateLog.textContent = u.log || '';
+  el.cliProxyNote.hidden = !u.proxyNote;
+  el.cliProxyNote.textContent = u.proxyNote || '';
+}
+function patchCliUpdate(vendorId, patch) {
+  cliUpdateByVendor[vendorId] = { ...(cliUpdateByVendor[vendorId] || {}), ...patch };
+  if (renderedCliVendor === vendorId) renderCliUpdate(vendorId);
+}
+/** helper 回報 proxyBypassed（被略過的本機代理 host:port；未略過則為空）→ 側欄提示文字 */
+function cliProxyNoteText(host) {
+  const h = typeof host === 'string' ? host.trim() : '';
+  return h ? `偵測到本機代理 ${h}，已略過` : '';
+}
+/** helper 回報的版本結果（versionResult / testResult / CLI_OUTDATED 錯誤）→ 更新區塊狀態 */
+function applyCliVersionInfo(vendorId, r) {
+  if (!r) return;
+  patchCliUpdate(vendorId, {
+    outdated: !!r.outdated || r.code === 'CLI_OUTDATED',
+    version: r.cliVersion || r.version || '',
+    minVersion: r.minVersion || r.requiredVersion || '',
+    command: r.updateCommand || '',
+    note: '',
+    proxyNote: cliProxyNoteText(r.proxyBypassed),
+  });
+}
+async function handleCliVersionCheck() {
+  syncCurrentProviderDraftFromInputs();
+  const ep = getActiveEndpoint(draftApiConfig);
+  if (ep.protocol !== 'cli') return;
+  const vendorId = resolveCliVendorId(ep.cliVendor);
+  patchCliUpdate(vendorId, { note: '檢查版本中…', busy: true, log: '' });
+  let r;
+  try {
+    r = await checkCliVersion(ep);
+  } catch (err) {
+    r = { ok: false, code: err?.code || 'CLI_ERROR', error: err?.message || String(err) };
+  }
+  if (!r.ok) {
+    patchCliUpdate(vendorId, { busy: false, outdated: false, note: `✗ ${cliErrorText(r.code, vendorId, ep.model, r.error)}` });
+    return;
+  }
+  applyCliVersionInfo(vendorId, r);
+  patchCliUpdate(vendorId, { busy: false, note: r.outdated ? '' : `✓ ${CLI_VENDORS[vendorId].label} 版本足夠。` });
+}
+async function handleCliUpdate() {
+  syncCurrentProviderDraftFromInputs();
+  const ep = getActiveEndpoint(draftApiConfig);
+  if (ep.protocol !== 'cli') return;
+  const vendorId = resolveCliVendorId(ep.cliVendor);
+  const cur = cliUpdateByVendor[vendorId] || {};
+  if (cur.busy) return;
+  // 會在你的電腦上執行安裝／更新指令：先讓使用者確認
+  const cmd = cur.command || '（由 helper 決定的固定更新指令）';
+  if (!confirm(`即將在你的電腦上執行：\n${cmd}\n\n確定要更新 ${CLI_VENDORS[vendorId].label} 嗎？`)) return;
+  cliUpdateAbort = new AbortController();
+  const lines = [];
+  patchCliUpdate(vendorId, { busy: true, note: '', log: '' });
+  let r;
+  try {
+    r = await runCliUpdate({
+      vendor: vendorId,
+      signal: cliUpdateAbort.signal,
+      onProgress: (line) => {
+        lines.push(String(line).slice(0, 300));
+        patchCliUpdate(vendorId, { log: lines.slice(-12).join('\n') });
+      },
+    });
+  } catch (err) {
+    r = { ok: false, code: err?.code || 'CLI_ERROR', error: err?.message || String(err), detail: '' };
+  } finally {
+    cliUpdateAbort = null;
+  }
+  if (r.ok) {
+    patchCliUpdate(vendorId, {
+      busy: false,
+      outdated: false,
+      version: r.newVersion || cur.version || '',
+      note: r.unchanged
+        ? `已是最新版（${r.newVersion || r.oldVersion || ''}），版本沒有變動。若仍提示過舊，請手動執行上方指令。`
+        : `✓ 已更新：${r.oldVersion || '?'} → ${r.newVersion || '?'}。請按「檢查版本」或「測試連線」確認。`,
+    });
+  } else {
+    patchCliUpdate(vendorId, {
+      busy: false,
+      note: `✗ ${cliErrorText(r.code, vendorId, ep.model, r.error)}${r.detail ? `（${String(r.detail).slice(0, 200)}）` : ''}。請改在終端機手動執行上方指令。`,
+    });
+  }
+}
+
+function cliInstallCommand() {
+  const id = (typeof chrome !== 'undefined' && chrome.runtime?.id) || '';
+  return `powershell -ExecutionPolicy Bypass -File "<ChartPilot 資料夾>\\helper\\install.ps1" -ExtensionId ${id}`;
+}
+
+/** 目前畫面上 CLI 模型欄位的值（空白＝該廠商預設） */
+function readCliModelInput(vendorId) {
+  const v = CLI_VENDORS[vendorId];
+  if (el.cliModel.value === CLI_CUSTOM_MODEL) return el.cliModelCustom.value.trim() || v.defaultModel;
+  return el.cliModel.value || v.defaultModel;
 }
 
 function syncCurrentProviderDraftFromInputs() {
   if (!draftApiConfig) return;
   const pid = draftApiConfig.activeProvider;
-  draftApiConfig.profiles[pid] = {
-    protocol: el.protocolSelect.value,
-    baseUrl: el.baseUrlInput.value.trim(),
-    apiKey: el.apiKeyInput.value.trim(),
-    model: el.modelInput.value.trim(),
-  };
+  if (PROVIDER_PRESETS[pid]?.protocol === 'cli') {
+    // 每個廠商各自記住模型與強度；全域 reasoningEffort（API 模式用）不動
+    const prev = draftApiConfig.profiles.cli || {};
+    const rendered = resolveCliVendorId(renderedCliVendor);
+    const models = { ...(prev.models || {}) };
+    const efforts = { ...(prev.efforts || {}) };
+    models[rendered] = readCliModelInput(rendered);
+    efforts[rendered] = clampCliEffort(rendered, el.effortSelect.value);
+    const vendor = resolveCliVendorId(el.cliVendor.value);
+    draftApiConfig.profiles.cli = {
+      protocol: 'cli',
+      baseUrl: '',
+      apiKey: '',
+      cliVendor: vendor,
+      models,
+      efforts,
+      model: cliModelOf({ models }, vendor),
+      bypassLocalProxy: el.cliBypass.checked,
+    };
+  } else {
+    draftApiConfig.profiles[pid] = {
+      protocol: el.protocolSelect.value,
+      baseUrl: el.baseUrlInput.value.trim(),
+      apiKey: el.apiKeyInput.value.trim(),
+      model: el.modelInput.value.trim(),
+    };
+    draftApiConfig.reasoningEffort = el.effortSelect.value || 'high';
+  }
   draftApiConfig.temperature = parseFloat(el.tempSlider.value) || 0.2;
+}
+
+/** 切換連線方式：「API 金鑰」回到最近用的供應商；「訂閱登入」＝ activeProvider 'cli' */
+function setMode(mode) {
+  if (!draftApiConfig) return;
+  syncCurrentProviderDraftFromInputs();
+  renderSettingsModalProvider(mode === 'cli' ? 'cli' : draftLastApiProvider);
+}
+
+function renderCliPanel(prof) {
+  const vendorId = resolveCliVendorId(prof.cliVendor);
+  const v = CLI_VENDORS[vendorId];
+  renderedCliVendor = vendorId;
+  el.cliVendor.value = vendorId;
+
+  // 模型：該廠商的清單 + 「自訂…」
+  const model = cliModelOf(prof, vendorId);
+  el.cliModel.innerHTML = '';
+  for (const m of v.models) {
+    const o = document.createElement('option');
+    o.value = m;
+    o.textContent = m === v.defaultModel ? `${m}（預設）` : m;
+    el.cliModel.appendChild(o);
+  }
+  const custom = document.createElement('option');
+  custom.value = CLI_CUSTOM_MODEL;
+  custom.textContent = '自訂…';
+  el.cliModel.appendChild(custom);
+  const isListed = v.models.includes(model);
+  el.cliModel.value = isListed ? model : CLI_CUSTOM_MODEL;
+  el.cliModelCustom.value = isListed ? '' : model;
+  el.cliModelCustom.hidden = isListed;
+
+  fillEffortOptions(vendorId, cliEffortOf(prof, vendorId, draftApiConfig.reasoningEffort));
+
+  el.cliWarning.textContent = (v.tosWarn ? '⚠ ' : 'ℹ ') + v.tos;
+  el.cliWarning.classList.toggle('cp-warn', !!v.tosWarn);
+  el.cliWarning.hidden = false;
+  el.cliExtId.textContent = (typeof chrome !== 'undefined' && chrome.runtime?.id) || '';
+  el.cliInstall.value = cliInstallCommand();
+  el.cliLoginSteps.textContent = v.loginSteps;
+  // 直連 Anthropic（略過本機代理）只對 Claude 有意義
+  el.cliBypass.checked = prof.bypassLocalProxy !== false;
+  el.cliBypass.closest('label').hidden = vendorId !== 'claude';
+  renderCliStatus(vendorId);
+  renderCliUpdate(vendorId);
 }
 
 function renderSettingsModalProvider(providerId) {
@@ -674,11 +962,31 @@ function renderSettingsModalProvider(providerId) {
     apiKey: '',
     model: preset.defaultModel,
   };
+  const isCli = preset.protocol === 'cli';
+  if (!isCli) draftLastApiProvider = providerId;
 
+  el.modeToggle.querySelectorAll('[data-mode]').forEach((btn) => {
+    btn.classList.toggle('active', (btn.dataset.mode === 'cli') === isCli);
+  });
   el.providerTabs.querySelectorAll('.cp-provider-tab').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.provider === providerId);
   });
 
+  // 訂閱登入模式：不顯示協議／網址／金鑰／API 供應商列／API 模型欄
+  el.apiTabsGroup.hidden = isCli;
+  el.protoGroup.hidden = isCli;
+  el.urlGroup.hidden = isCli;
+  el.keyGroup.hidden = isCli;
+  el.modelGroup.hidden = isCli;
+  el.cliGroup.hidden = !isCli;
+
+  if (isCli) {
+    renderCliPanel(prof);
+    el.testResult.hidden = true;
+    return;
+  }
+
+  fillEffortOptions(null, draftApiConfig.reasoningEffort);
   el.providerHint.textContent = preset.hint;
   el.protocolSelect.value = prof.protocol || preset.protocol;
   el.baseUrlInput.value = prof.baseUrl || preset.defaultBaseUrl;
@@ -790,6 +1098,9 @@ function openSettingsModal(initialTab = 'api') {
   el.prefVerifyPine.checked = prefs.autoVerifyPine;
   el.tempSlider.value = String(draftApiConfig.temperature ?? 0.2);
   el.tempVal.textContent = Number(draftApiConfig.temperature ?? 0.2).toFixed(1);
+  for (const k of Object.keys(cliStatusByVendor)) delete cliStatusByVendor[k];
+  for (const k of Object.keys(cliUpdateByVendor)) delete cliUpdateByVendor[k];
+  draftLastApiProvider = draftApiConfig.activeProvider !== 'cli' ? draftApiConfig.activeProvider : 'custom';
   el.apiKeyInput.type = 'password';
   el.toggleKeyVis.textContent = '顯示';
   renderSettingsModalProvider(draftApiConfig.activeProvider);
@@ -803,34 +1114,64 @@ function closeSettingsModal() {
   applyFontSizesToDom(prefs.chatFontSize, prefs.uiFontSize);
   applyAccentColorToDom(prefs.accentColor);
   draftPersonal = null;
+  // 更新進行中就關閉設定視窗：取消（helper 會停止更新行程）
+  try { cliUpdateAbort?.abort(); } catch (_) {}
   el.settingsModal.hidden = true;
 }
 
 async function handleTestApi() {
   syncCurrentProviderDraftFromInputs();
   const ep = getActiveEndpoint(draftApiConfig);
-  if (!ep.baseUrl || !ep.model) {
+  if (ep.protocol !== 'cli' && (!ep.baseUrl || !ep.model)) {
     el.testResult.hidden = false;
     el.testResult.className = 'cp-test-result err';
     el.testResult.textContent = '請先填寫 API 地址與模型名稱。';
     return;
   }
 
+  const isCliTest = ep.protocol === 'cli';
   el.testApiBtn.disabled = true;
   el.testApiBtn.textContent = '連線測試中…';
   el.testResult.hidden = true;
+  if (isCliTest) setCliStatus(ep.cliVendor, 'checking', '檢查中…');
 
-  const res = await testEndpointConnection(ep);
-  el.testApiBtn.disabled = false;
-  el.testApiBtn.textContent = '⚡ 測試連線';
+  let res;
+  try {
+    res = await testEndpointConnection(ep);
+  } catch (err) {
+    res = { ok: false, code: err?.code || '', error: err?.message || String(err), detail: err?.detail || '' };
+  } finally {
+    // 無論成功、失敗或例外，按鈕一定恢復可按
+    el.testApiBtn.disabled = false;
+    el.testApiBtn.textContent = '⚡ 測試連線';
+  }
   el.testResult.hidden = false;
+  el.testResult.textContent = '';
 
   if (res.ok) {
     el.testResult.className = 'cp-test-result ok';
-    el.testResult.textContent = `✓ 連線成功（耗時 ${res.latencyMs} ms）— 模型回應：「${res.reply}」`;
+    if (isCliTest) {
+      const label = CLI_VENDORS[ep.cliVendor]?.label || 'CLI';
+      el.testResult.textContent = `✓ ${label} ${res.cliVersion || ''}（${res.latencyMs} ms）`;
+      setCliStatus(ep.cliVendor, 'ok', `✓ 已連線${res.cliVersion ? ` ${res.cliVersion}` : ''}`);
+      patchCliUpdate(resolveCliVendorId(ep.cliVendor), { version: res.cliVersion || '', outdated: false, note: '', proxyNote: cliProxyNoteText(res.proxyBypassed) });
+    } else {
+      el.testResult.textContent = `✓ 連線成功（耗時 ${res.latencyMs} ms）— 模型回應：「${res.reply}」`;
+    }
   } else {
     el.testResult.className = 'cp-test-result err';
-    el.testResult.textContent = `✗ ${res.error}`;
+    const msg = isCliTest ? cliErrorText(res.code, ep.cliVendor, ep.model, res.error) : res.error;
+    el.testResult.textContent = `✗ ${msg}`;
+    if (isCliTest) {
+      if (res.detail) {
+        const small = document.createElement('small');
+        small.className = 'cp-test-detail';
+        small.textContent = String(res.detail).slice(0, 300);
+        el.testResult.appendChild(small);
+      }
+      setCliStatus(ep.cliVendor, 'err', '✗ 未連線', msg);
+      if (res.code === 'CLI_OUTDATED') applyCliVersionInfo(resolveCliVendorId(ep.cliVendor), { ...res, outdated: true });
+    }
   }
 }
 
@@ -1315,7 +1656,7 @@ function renderMessages() {
                                        }</span>
                                        <span>${escapeHtml(t.label)}${
                                          t.detail ? ` <small style="opacity:0.75">(${escapeHtml(t.detail)})</small>` : ''
-                                       }</span>
+                                       }${t.note ? `<div class="cp-tool-note">${escapeHtml(t.note)}</div>` : ''}</span>
                                      </div>`
                                    )
                                    .join('')}
@@ -1329,7 +1670,11 @@ function renderMessages() {
           : '';
 
       const bodyHtml = m.failed
-        ? `<div class="cp-msg-error">${escapeHtml(m.text || '請求失敗')}</div>`
+        ? `<div class="cp-msg-error">${escapeHtml(m.text || '請求失敗')}${
+            m.errDetail ? `<small class="cp-test-detail">${escapeHtml(m.errDetail)}</small>` : ''
+          }${
+            m.settingsHint ? `<div><button type="button" class="cp-link-btn" data-open-settings="1">開啟設定</button></div>` : ''
+          }</div>`
         : m.text
           ? `<div class="cp-ai-body">${renderMarkdown(m.text)}</div>`
           : '';
@@ -1345,6 +1690,7 @@ function renderMessages() {
           <div class="cp-msg-head">
             <img src="icons/logo.png" class="cp-msg-avatar" width="20" height="20" alt="" />
             <span class="cp-msg-who">ChartPilot</span>
+            ${m.via ? `<span class="cp-msg-via">${escapeHtml(m.via)}</span>` : ''}
             ${aiCopyHtml}
           </div>
           ${liveBar}
@@ -1354,6 +1700,27 @@ function renderMessages() {
       `;
     })
     .join('');
+}
+
+/** AI 訊息上的小標籤：廠商 · 模型 · 強度 */
+function endpointViaText(ep) {
+  if (!ep) return '';
+  const eff = EFFORT_SHORT[ep.reasoningEffort] || '';
+  if (ep.protocol === 'cli') {
+    return [CLI_VENDORS[ep.cliVendor]?.label || 'CLI', ep.model, eff].filter(Boolean).join(' · ');
+  }
+  return [ep.providerName, ep.model, eff].filter(Boolean).join(' · ');
+}
+
+/** 繪圖工具結果的 refine 欄位 → 一行 zh-TW 說明；沒有就回傳空字串（欄位名稱依後端約定，缺少時不顯示） */
+function refineNoteText(r) {
+  if (!r || typeof r !== 'object') return '';
+  if (typeof r.note === 'string' && r.note.trim()) return `ℹ ${r.note.trim().slice(0, 120)}`;
+  const parts = [];
+  if (r.refined) parts.push('大時框繪圖已重新校正錨點');
+  const hidden = Number(r.hidden ?? r.hiddenCount ?? (r.visibility === 'hidden' ? 1 : 0));
+  if (hidden > 0) parts.push(`${hidden} 個繪圖在此時框過小已隱藏`);
+  return parts.length ? `ℹ ${parts.join('；')}` : '';
 }
 
 function askUserDestructiveConfirm(label, params) {
@@ -1429,6 +1796,10 @@ async function persistCurrentSession() {
 
 async function sendUserMessage(overrideText = null, options = {}) {
   if (isGenerating) return;
+  if (monitor?.isBusy()) {
+    showComposerAlert('市場監控正在更新圖表，請等它完成（約數十秒）再送出，或先到「市場監控」關閉。');
+    return;
+  }
   showComposerAlert('');
 
   const endpoint = getActiveEndpoint(apiConfig);
@@ -1484,6 +1855,7 @@ async function sendUserMessage(overrideText = null, options = {}) {
     tools: [],
     streaming: true,
     showDetails: false,
+    via: endpointViaText(endpoint),
   };
 
   uiMessages.push(userMsg, aiMsg);
@@ -1548,6 +1920,8 @@ async function sendUserMessage(overrideText = null, options = {}) {
           } else if (toolInfo.status === 'ok' && toolInfo.result?.drawnCount != null) {
             found.detail = `已繪製 ${toolInfo.result.drawnCount} 個物件`;
           }
+          const note = refineNoteText(toolInfo.result?.refine);
+          if (note) found.note = note;
         }
         if (toolInfo.name === 'change_symbol' || toolInfo.name === 'set_resolution') {
           void refreshChartContext();
@@ -1582,7 +1956,22 @@ async function sendUserMessage(overrideText = null, options = {}) {
       llmHistory.push({ role: 'assistant', text: aiMsg.text });
     } else {
       aiMsg.failed = true;
-      aiMsg.text = err?.message || String(err);
+      aiMsg.settingsHint = true;
+      if (endpoint?.protocol === 'cli' && err?.code) {
+        aiMsg.errCode = String(err.code);
+        aiMsg.text = cliErrorText(err.code, endpoint.cliVendor, endpoint.model, err.message);
+        if (err.detail) aiMsg.errDetail = String(err.detail).slice(0, 300);
+        if (err.code === 'CLI_OUTDATED') {
+          // 告訴使用者目前版本、需要的版本與手動指令（設定內有「一鍵更新」）
+          const parts = [];
+          if (err.cliVersion) parts.push(`目前 ${err.cliVersion}`);
+          if (err.requiredVersion) parts.push(`需要 ${err.requiredVersion} 或更新`);
+          if (err.updateCommand) parts.push(`手動指令：${err.updateCommand}`);
+          if (parts.length) aiMsg.text += `（${parts.join('；')}）`;
+        }
+      } else {
+        aiMsg.text = err?.message || String(err);
+      }
     }
   } finally {
     isGenerating = false;
@@ -1701,6 +2090,10 @@ function fillTemplateIntoInput(tpl) {
 
 async function executeTemplate(tpl) {
   if (isGenerating) return;
+  if (monitor?.isBusy()) {
+    showComposerAlert('市場監控正在更新圖表，請等它完成（約數十秒）再執行，或先到「市場監控」關閉。');
+    return;
+  }
   el.tplEditor.hidden = true;
   const isCopilot = activeMode === 'copilot';
 
@@ -2118,7 +2511,8 @@ async function renderHistoryList() {
     `;
     item.querySelector(`[data-load-ses="${s.id}"]`).addEventListener('click', async () => {
       if (isGenerating) stopGeneration();
-      sessionId = s.id;
+      // 市場監控紀錄由監控器獨佔寫入；開啟後繼續對話會另存成新對話，避免混進監控紀錄
+      sessionId = s.id === MONITOR_SESSION_ID ? createId() : s.id;
       sessionLastSymbol = lastSym;
       activeMode = s.mode === 'pine' ? 'pine' : 'copilot';
       uiMessages = Array.isArray(s.uiMessages) ? s.uiMessages : [];
@@ -2443,6 +2837,41 @@ function bindEvents() {
     });
   });
 
+  el.modeToggle.querySelectorAll('[data-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => setMode(btn.dataset.mode));
+  });
+  el.cliVendor.addEventListener('change', () => {
+    // 換廠商：先把目前廠商的模型／強度存進暫存，再畫新廠商自己的設定（不清掉任何一方）
+    syncCurrentProviderDraftFromInputs();
+    renderSettingsModalProvider('cli');
+  });
+  el.cliModel.addEventListener('change', () => {
+    el.cliModelCustom.hidden = el.cliModel.value !== CLI_CUSTOM_MODEL;
+    if (!el.cliModelCustom.hidden) el.cliModelCustom.focus();
+  });
+  el.cliUpdateBtn.addEventListener('click', () => { void handleCliUpdate(); });
+  el.cliUpdateCheck.addEventListener('click', () => { void handleCliVersionCheck(); });
+  el.cliUpdateCopy.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(el.cliUpdateCmd.value);
+      el.cliUpdateCopy.textContent = '已複製';
+    } catch (_) {
+      el.cliUpdateCmd.select();
+      el.cliUpdateCopy.textContent = '請按 Ctrl+C';
+    }
+    setTimeout(() => { el.cliUpdateCopy.textContent = '複製'; }, 1500);
+  });
+  el.cliCopy.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(el.cliInstall.value);
+      el.cliCopy.textContent = '已複製';
+    } catch (_) {
+      el.cliInstall.select();
+      el.cliCopy.textContent = '請按 Ctrl+C';
+    }
+    setTimeout(() => { el.cliCopy.textContent = '複製'; }, 1500);
+  });
+
   el.protocolSelect.addEventListener('change', updateResolvedUrlPreview);
   el.baseUrlInput.addEventListener('input', updateResolvedUrlPreview);
   el.modelInput.addEventListener('input', updateResolvedUrlPreview);
@@ -2724,6 +3153,10 @@ function bindEvents() {
 
   // 訊息區委派點擊：存成範本、複製整則訊息、重新生成、複製程式碼、載入至編輯器、展開／收合執行細節
   el.messages.addEventListener('click', async (e) => {
+    if (e.target.closest('[data-open-settings]')) {
+      openSettingsModal('api');
+      return;
+    }
     const saveMsgTplBtn = e.target.closest('[data-save-msg-tpl]');
     if (saveMsgTplBtn) {
       const id = saveMsgTplBtn.getAttribute('data-save-msg-tpl');
@@ -2869,6 +3302,211 @@ function bindEvents() {
   chrome.tabs?.onActivated?.addListener(() => void refreshChartContext());
 }
 
+// ── 市場監控：定時自動重新分析目前圖表（邏輯在 src/lib/monitor.js；預設關閉）──────────
+const mon = {
+  btn: document.getElementById('cp-monitor-btn'),
+  strip: document.getElementById('cp-monitor-strip'),
+  stripText: document.getElementById('cp-mon-strip-text'),
+  stripOff: document.getElementById('cp-mon-strip-off'),
+  drawer: document.getElementById('cp-monitor-drawer'),
+  close: document.getElementById('cp-mon-close'),
+  enabled: document.getElementById('cp-mon-enabled'),
+  value: document.getElementById('cp-mon-value'),
+  unit: document.getElementById('cp-mon-unit'),
+  ivMsg: document.getElementById('cp-mon-iv-msg'),
+  promptSrc: document.getElementById('cp-mon-prompt-src'),
+  promptText: document.getElementById('cp-mon-prompt-text'),
+  gate: document.getElementById('cp-mon-gate'),
+  moveRow: document.getElementById('cp-mon-move-row'),
+  move: document.getElementById('cp-mon-move'),
+  replace: document.getElementById('cp-mon-replace'),
+  status: document.getElementById('cp-mon-status'),
+};
+let monitor = null;
+let monitorDismissedErrAt = 0;
+
+function monitorErrorText(err, endpoint) {
+  if (endpoint?.protocol === 'cli' && err?.code) {
+    return cliErrorText(err.code, endpoint.cliVendor, endpoint.model, err.message);
+  }
+  return err?.message || String(err);
+}
+
+async function resolveMonitorPrompt(cfg) {
+  if (cfg.source === 'custom') return cfg.text || '';
+  if (!cfg.templateId) return '';
+  const list = await getTemplates('copilot');
+  return list.find((t) => t.id === cfg.templateId)?.body || '';
+}
+
+function monitorClock(ms) {
+  const d = new Date(ms);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+function renderMonitorStatus(s) {
+  if (!mon.strip) return;
+  mon.btn.classList.toggle('active', s.enabled);
+  if (mon.enabled.checked !== s.enabled) mon.enabled.checked = s.enabled;
+
+  const err = s.lastError;
+  const showStoppedErr = !s.enabled && err && err.at !== monitorDismissedErrAt;
+  mon.strip.hidden = !s.enabled && !showStoppedErr;
+  mon.strip.classList.toggle('cp-mon-error', Boolean(showStoppedErr || (s.enabled && err)));
+  mon.strip.classList.toggle('cp-mon-paused', s.enabled && s.blocked);
+  mon.stripOff.textContent = s.enabled ? '關閉' : '知道了';
+
+  let line = '';
+  if (!s.enabled) {
+    line = showStoppedErr ? `監控已自動關閉：${err.text}` : '';
+  } else if (s.blocked) {
+    line = '監控待命 · 另一個視窗正在監控';
+  } else if (s.inFlight) {
+    line = `監控中 · 更新中${s.phase ? `（${s.phase}）` : ''} · #${s.runCount + 1}`;
+  } else {
+    const parts = ['監控中'];
+    if (s.nextRunAt != null) parts.push(`下次 ${formatCountdown(s.nextRunAt - Date.now())}`);
+    if (s.lastRunAt != null) parts.push(`上次 ${monitorClock(s.lastRunAt)}`);
+    parts.push(`#${s.runCount}`);
+    if (s.resumed) parts.push('已恢復');
+    if (s.skipReason) parts.push(`略過：${s.skipReason}`);
+    if (err) parts.push(`錯誤：${err.text}`);
+    line = parts.join(' · ');
+  }
+  mon.stripText.textContent = line;
+  mon.stripText.title = line ? `${line}\n（點擊開啟市場監控設定）` : '開啟市場監控設定';
+  if (!mon.drawer.hidden) mon.status.textContent = line || '市場監控目前關閉。';
+}
+
+async function fillMonitorPromptOptions() {
+  const cfg = monitor.getConfig();
+  let list = [];
+  try {
+    list = await getTemplates('copilot');
+  } catch (_) {}
+  mon.promptSrc.textContent = '';
+  const add = (value, label) => {
+    const o = document.createElement('option');
+    o.value = value;
+    o.textContent = label;
+    mon.promptSrc.appendChild(o);
+  };
+  add('', '預設：精簡盤面更新');
+  for (const t of list) if (t.id) add(`tpl:${t.id}`, `範本：${t.name}`);
+  add('custom', '自訂指令…');
+  mon.promptSrc.value =
+    cfg.source === 'custom' ? 'custom' : cfg.templateId && list.some((t) => t.id === cfg.templateId) ? `tpl:${cfg.templateId}` : '';
+  mon.promptText.value = cfg.text;
+  mon.promptText.hidden = mon.promptSrc.value !== 'custom';
+}
+
+function applyMonitorConfigToForm() {
+  const cfg = monitor.getConfig();
+  mon.enabled.checked = cfg.enabled;
+  mon.value.value = String(cfg.value);
+  mon.unit.value = cfg.unit;
+  mon.gate.value = cfg.gate;
+  mon.move.value = String(cfg.movePct);
+  mon.moveRow.hidden = cfg.gate !== 'move';
+  mon.replace.checked = cfg.mode === 'replace';
+  showMonitorIntervalMsg();
+}
+
+/** 間隔欄下方：無效 → 錯誤；有效但偏短 → 成本提醒 */
+function showMonitorIntervalMsg() {
+  const p = parseInterval(mon.value.value, mon.unit.value);
+  const msgs = p.ok ? intervalWarnings(p.ms) : [p.error];
+  mon.ivMsg.textContent = msgs.join('\n');
+  mon.ivMsg.style.whiteSpace = 'pre-line';
+  mon.ivMsg.hidden = msgs.length === 0;
+  return p;
+}
+
+async function commitMonitorConfig(patch) {
+  const r = await monitor.setConfig(patch);
+  if (!r.ok) {
+    applyMonitorConfigToForm();
+    mon.ivMsg.textContent = r.error || '設定無效';
+    mon.ivMsg.hidden = false;
+  }
+  return r;
+}
+
+async function openMonitorDrawer() {
+  await fillMonitorPromptOptions();
+  applyMonitorConfigToForm();
+  mon.drawer.hidden = false;
+  renderMonitorStatus(monitor.getStatus());
+}
+
+async function initMonitor() {
+  if (!mon.strip || !mon.drawer) return;
+  monitor = createMonitor({
+    storage: chrome.storage.local,
+    getEndpoint: () => getActiveEndpoint(apiConfig),
+    isEndpointConfigured,
+    isUserBusy: () => isGenerating,
+    getChart: () => chartState,
+    execOnChart,
+    runAgentTurn,
+    getSessions,
+    upsertSession,
+    resolvePrompt: resolveMonitorPrompt,
+    errorText: monitorErrorText,
+    createId,
+  });
+  monitor.subscribe(renderMonitorStatus);
+
+  mon.btn.addEventListener('click', () => void openMonitorDrawer());
+  mon.stripText.addEventListener('click', () => void openMonitorDrawer());
+  mon.close.addEventListener('click', () => {
+    mon.drawer.hidden = true;
+  });
+  mon.stripOff.addEventListener('click', () => {
+    const s = monitor.getStatus();
+    if (s.enabled) void commitMonitorConfig({ enabled: false });
+    else monitorDismissedErrAt = s.lastError?.at || 0;
+    renderMonitorStatus(monitor.getStatus());
+  });
+  mon.enabled.addEventListener('change', () => {
+    // 開啟時一併帶入表單目前的間隔，無效就拒絕並顯示原因
+    if (mon.enabled.checked) {
+      void commitMonitorConfig({ enabled: true, value: mon.value.value, unit: mon.unit.value });
+    } else {
+      void commitMonitorConfig({ enabled: false });
+    }
+  });
+  const onInterval = () => showMonitorIntervalMsg();
+  mon.value.addEventListener('input', onInterval);
+  const commitInterval = () => {
+    const p = showMonitorIntervalMsg();
+    if (p.ok) void commitMonitorConfig({ value: Number(mon.value.value), unit: mon.unit.value });
+  };
+  mon.value.addEventListener('change', commitInterval);
+  mon.unit.addEventListener('change', commitInterval);
+  mon.promptSrc.addEventListener('change', () => {
+    const v = mon.promptSrc.value;
+    mon.promptText.hidden = v !== 'custom';
+    if (v === 'custom') void commitMonitorConfig({ source: 'custom', text: mon.promptText.value });
+    else void commitMonitorConfig({ source: 'template', templateId: v.startsWith('tpl:') ? v.slice(4) : '' });
+  });
+  mon.promptText.addEventListener('change', () => void commitMonitorConfig({ text: mon.promptText.value }));
+  mon.gate.addEventListener('change', () => {
+    mon.moveRow.hidden = mon.gate.value !== 'move';
+    void commitMonitorConfig({ gate: mon.gate.value });
+  });
+  mon.move.addEventListener('change', () => {
+    const n = Number(mon.move.value);
+    if (Number.isFinite(n) && n > 0) void commitMonitorConfig({ movePct: n });
+    else applyMonitorConfigToForm();
+  });
+  mon.replace.addEventListener('change', () => void commitMonitorConfig({ mode: mon.replace.checked ? 'replace' : 'add' }));
+
+  await monitor.init();
+  applyMonitorConfigToForm();
+  renderMonitorStatus(monitor.getStatus());
+}
+
 async function init() {
   const [savedTheme, savedApiCfg, savedPrefs, savedSessions] = await Promise.all([
     getTheme(),
@@ -2912,10 +3550,17 @@ async function init() {
 
   window.addEventListener('pagehide', () => {
     if (isGenerating) stopGeneration();
+    void monitor?.dispose(); // 側邊欄關閉 → 監控停止（設定保留，下次開啟會恢復）
     chrome.runtime.sendMessage({ type: 'SIDE_PANEL_CLOSED', windowId: currentWindowId }).catch(() => {});
   });
 
   await refreshChartContext();
+  await initMonitor();
+  try {
+    initLearningPanel({ execOnChart }); // 設定視窗的「自我學習」分頁（失敗不影響主流程）
+  } catch (err) {
+    console.warn('learning panel init failed', err);
+  }
   setInterval(() => {
     if (document.visibilityState === 'visible') {
       void refreshChartContext();

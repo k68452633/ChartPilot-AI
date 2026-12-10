@@ -1929,6 +1929,65 @@ body {
   flex-shrink: 0;
 }
 
+/* 自我學習分頁（learning-panel.js 會加上 cp-has-learning） */
+.cp-settings-tabs.cp-has-learning {
+  grid-template-columns: repeat(3, 1fr);
+}
+.cp-learn-summary {
+  font-size: 13px;
+  color: var(--cp-text);
+  margin-bottom: 6px;
+}
+.cp-learn-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  color: var(--cp-text-secondary);
+}
+.cp-learn-table th,
+.cp-learn-table td {
+  text-align: left;
+  padding: 3px 6px;
+  border-bottom: 1px solid var(--cp-border);
+}
+.cp-learn-lessons {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+.cp-learn-lesson {
+  border: 1px solid var(--cp-border);
+  border-radius: 7px;
+  padding: 7px 9px;
+}
+.cp-learn-lesson.disabled {
+  opacity: 0.55;
+}
+.cp-learn-lesson-text {
+  font-size: 12.5px;
+  color: var(--cp-text);
+  word-break: break-word;
+}
+.cp-learn-lesson-meta {
+  font-size: 11px;
+  color: var(--cp-text-secondary);
+  margin: 3px 0 5px;
+}
+.cp-learn-lesson-btns,
+.cp-learn-btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.cp-learn-danger {
+  color: #d9534f;
+}
+.cp-learn-pane[hidden] {
+  display: none;
+}
+
 .cp-settings-tab {
   padding: 6px 10px;
   border-radius: 7px;
@@ -2266,6 +2325,92 @@ body {
 
 
 
+/* ── 訂閱登入模式（本機 CLI）：helper 狀態、條款提示、教學、訊息標籤 ── */
+.cp-warn {
+  color: #d97706;
+}
+.cp-cli-status {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--cp-border);
+  color: var(--cp-text-secondary);
+  font-size: calc(var(--cp-ui-font-size, 12px) - 1px);
+  line-height: 1.6;
+}
+.cp-cli-status[data-state='ok'] {
+  background: var(--cp-bull-soft);
+  border-color: var(--cp-bull-border);
+  color: var(--cp-bull);
+}
+.cp-cli-status[data-state='err'] {
+  background: var(--cp-bear-soft);
+  border-color: var(--cp-bear-border);
+  color: var(--cp-bear);
+}
+.cp-cli-guide {
+  margin-top: 10px;
+  border: 1px solid var(--cp-border);
+  border-radius: 7px;
+  padding: 6px 10px;
+  font-size: var(--cp-ui-font-size, 12px);
+}
+.cp-cli-guide > summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--cp-text-secondary);
+}
+.cp-cli-update {
+  margin-top: 8px;
+}
+.cp-cli-update-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 6px;
+}
+.cp-cli-update-log {
+  margin: 6px 0 0;
+  max-height: 120px;
+  overflow: auto;
+  padding: 6px 8px;
+  border: 1px solid var(--cp-border);
+  border-radius: 6px;
+  white-space: pre-wrap;
+  word-break: break-all;
+  font-size: calc(var(--cp-ui-font-size, 12px) - 1px);
+}
+.cp-cli-steps {
+  margin: 8px 0 2px;
+  padding-left: 18px;
+  line-height: 1.6;
+}
+.cp-cli-steps li {
+  margin-bottom: 6px;
+}
+.cp-test-detail {
+  display: block;
+  margin-top: 4px;
+  opacity: 0.8;
+  font-size: calc(var(--cp-ui-font-size, 12px) - 1px);
+  word-break: break-all;
+}
+.cp-msg-via {
+  margin-left: 6px;
+  padding: 0 6px;
+  border: 1px solid var(--cp-border);
+  border-radius: 999px;
+  font-size: calc(var(--cp-chat-font-size, 13px) - 3px);
+  color: var(--cp-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 70%;
+}
+.cp-tool-note {
+  margin-top: 2px;
+  font-size: calc(var(--cp-chat-font-size, 13px) - 2px);
+  color: var(--cp-text-secondary);
+}
 .cp-emoji-img {
   width: 18px;
   height: 18px;
@@ -2338,3 +2483,101 @@ html[data-minimal="true"] .cp-send-btn svg {
   height: 13px;
 }
 
+
+/* ── 市場監控（定時自動重新分析）：狀態列與設定抽屜 ───────────────── */
+.cp-mon-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  background: var(--cp-primary-soft);
+  border-bottom: 1px solid var(--cp-primary-border);
+  font-size: calc(var(--cp-ui-font-size, 12px) - 0.5px);
+  color: var(--cp-text);
+  flex-shrink: 0;
+}
+
+.cp-mon-strip[hidden] {
+  display: none;
+}
+
+.cp-mon-strip.cp-mon-error {
+  background: var(--cp-bear-soft);
+  border-bottom-color: var(--cp-bear-border);
+}
+
+.cp-mon-strip.cp-mon-paused {
+  background: var(--cp-warn-soft);
+  border-bottom-color: var(--cp-warn-border);
+}
+
+.cp-mon-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--cp-bull);
+  flex-shrink: 0;
+  animation: cp-mon-pulse 1.8s ease-in-out infinite;
+}
+
+.cp-mon-strip.cp-mon-error .cp-mon-dot {
+  background: var(--cp-bear);
+  animation: none;
+}
+
+.cp-mon-strip.cp-mon-paused .cp-mon-dot {
+  background: var(--cp-warn);
+  animation: none;
+}
+
+@keyframes cp-mon-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+.cp-mon-strip-text {
+  flex: 1;
+  min-width: 0;
+  background: none;
+  border: none;
+  padding: 0;
+  text-align: left;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cp-mon-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.cp-mon-interval-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cp-mon-interval-row .cp-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.cp-mon-interval-row .cp-select {
+  width: 84px;
+  flex-shrink: 0;
+}
+
+.cp-mon-textarea {
+  resize: vertical;
+  min-height: 72px;
+  font-family: inherit;
+  line-height: 1.5;
+}

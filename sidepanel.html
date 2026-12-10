@@ -59,6 +59,13 @@
           </svg>
         </button>
 
+        <!-- 市場監控（定時自動重新分析；開啟時按鈕亮起） -->
+        <button type="button" id="cp-monitor-btn" class="cp-icon-btn" title="市場監控：定時自動重新分析" aria-label="市場監控">
+          <svg viewBox="0 0 24 24" fill="none" width="16" height="16">
+            <path d="M3 12h4l2.5-6 4 12 2.5-6H21" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+
         <!-- 開啟新對話 -->
         <button type="button" id="cp-new-chat-btn" class="cp-icon-btn" title="開啟新對話" aria-label="開啟新對話">
           <svg viewBox="0 0 24 24" fill="none" width="16" height="16">
@@ -77,6 +84,13 @@
         Pine 工作室 (v6)
       </button>
     </nav>
+
+    <!-- 市場監控狀態列（監控關閉時隱藏） -->
+    <div id="cp-monitor-strip" class="cp-mon-strip" hidden>
+      <span class="cp-mon-dot" aria-hidden="true"></span>
+      <button type="button" id="cp-mon-strip-text" class="cp-mon-strip-text" title="開啟市場監控設定"></button>
+      <button type="button" id="cp-mon-strip-off" class="cp-link-btn">關閉</button>
+    </div>
 
     <!-- 主對話捲動區 -->
     <main id="cp-main-scroll" class="cp-main-scroll">
@@ -320,8 +334,17 @@
         <div class="cp-modal-body">
           <!-- 分頁 1：API 連線與行為設定 -->
           <div id="cp-settings-pane-api" class="cp-settings-pane">
-            <!-- 供應商預設切換列 -->
+            <!-- 連線方式：API 金鑰 / 訂閱登入（本機 CLI） -->
             <div class="cp-form-group">
+              <label class="cp-field-label">連線方式</label>
+              <div id="cp-mode-toggle" class="cp-provider-tabs" role="tablist">
+                <button type="button" class="cp-provider-tab active" data-mode="api" role="tab">API 金鑰</button>
+                <button type="button" class="cp-provider-tab" data-mode="cli" role="tab">訂閱登入</button>
+              </div>
+            </div>
+
+            <!-- 供應商預設切換列（API 金鑰模式） -->
+            <div class="cp-form-group" id="cp-api-tabs-group">
               <label class="cp-field-label">選擇供應商預設或自訂端點</label>
               <div id="cp-provider-tabs" class="cp-provider-tabs">
                 <button type="button" class="cp-provider-tab active" data-provider="custom">自訂端點</button>
@@ -336,7 +359,7 @@
             </div>
 
             <!-- API 協議格式 -->
-            <div class="cp-form-group">
+            <div class="cp-form-group" id="cp-proto-group">
               <label class="cp-field-label" for="cp-protocol-select">API 請求協議格式</label>
               <select id="cp-protocol-select" class="cp-select">
                 <option value="openai">OpenAI 相容格式 (/chat/completions)</option>
@@ -346,7 +369,7 @@
             </div>
 
             <!-- API 地址 (Base URL) -->
-            <div class="cp-form-group">
+            <div class="cp-form-group" id="cp-url-group">
               <div class="cp-field-row">
                 <label class="cp-field-label" for="cp-base-url-input">API 地址 (Base URL)</label>
                 <button type="button" id="cp-reset-url-btn" class="cp-link-btn">還原預設網址</button>
@@ -363,7 +386,7 @@
             </div>
 
             <!-- API Key -->
-            <div class="cp-form-group">
+            <div class="cp-form-group" id="cp-key-group">
               <label class="cp-field-label" for="cp-api-key-input">API Key（金鑰僅儲存在本機瀏覽器）</label>
               <div class="cp-key-input-wrap">
                 <input
@@ -378,8 +401,78 @@
               </div>
             </div>
 
-            <!-- 模型名稱 -->
-            <div class="cp-form-group">
+            <!-- 訂閱登入（本機 CLI）：廠商、模型、狀態、條款提示、安裝與登入教學 -->
+            <div class="cp-form-group" id="cp-cli-group" hidden>
+              <label class="cp-field-label" for="cp-cli-vendor">訂閱廠商（需已在本機登入該 CLI）</label>
+              <select id="cp-cli-vendor" class="cp-select">
+                <option value="claude">Claude</option>
+                <option value="codex">ChatGPT</option>
+                <option value="agy">Gemini（Antigravity）</option>
+              </select>
+              <div class="cp-field-row" style="margin-top:8px">
+                <span class="cp-field-label">helper 狀態</span>
+                <span id="cp-cli-status" class="cp-cli-status" data-state="unknown">未檢查</span>
+              </div>
+              <p id="cp-cli-warning" class="cp-field-hint cp-warn" hidden></p>
+              <p id="cp-cli-version" class="cp-field-hint" hidden></p>
+
+              <!-- 檢查版本：選用 CLI 時隨時可按（不受「版本過舊」區塊顯示與否影響） -->
+              <div class="cp-cli-update-actions">
+                <button type="button" id="cp-cli-update-check" class="cp-btn-ghost cp-btn-sm">檢查版本</button>
+              </div>
+
+              <!-- CLI 版本過舊：一鍵更新（只執行 helper 內固定的白名單指令） -->
+              <div id="cp-cli-update" class="cp-cli-update" hidden>
+                <p id="cp-cli-update-text" class="cp-field-hint cp-warn"></p>
+                <div class="cp-key-input-wrap">
+                  <input type="text" id="cp-cli-update-cmd" class="cp-input" readonly spellcheck="false" />
+                  <button type="button" id="cp-cli-update-copy" class="cp-key-vis-btn" title="複製更新指令">複製</button>
+                </div>
+                <div class="cp-cli-update-actions">
+                  <button type="button" id="cp-cli-update-btn" class="cp-btn-primary cp-btn-sm">一鍵更新</button>
+                </div>
+                <pre id="cp-cli-update-log" class="cp-cli-update-log" hidden></pre>
+              </div>
+
+              <label class="cp-tpl-opt-check" style="margin-top:8px">
+                <input type="checkbox" id="cp-cli-bypass" checked />
+                <span>直連 Anthropic（略過本機代理）</span>
+              </label>
+              <p id="cp-cli-proxy-note" class="cp-field-hint" hidden></p>
+
+              <label class="cp-field-label" for="cp-cli-model" style="margin-top:10px">模型</label>
+              <select id="cp-cli-model" class="cp-select"></select>
+              <input
+                type="text"
+                id="cp-cli-model-custom"
+                class="cp-input"
+                placeholder="輸入自訂模型 ID"
+                autocomplete="off"
+                spellcheck="false"
+                hidden
+                style="margin-top:6px"
+              />
+
+              <details id="cp-cli-guide" class="cp-cli-guide">
+                <summary>安裝與登入教學（第一次使用請展開）</summary>
+                <ol class="cp-cli-steps">
+                  <li>安裝 Node.js 20 以上（命令列輸入 <code>node -v</code> 確認）。</li>
+                  <li>
+                    在 PowerShell 執行安裝指令（只需一次）。本擴充功能 ID：<code id="cp-cli-ext-id"></code>
+                    <div class="cp-key-input-wrap">
+                      <input type="text" id="cp-cli-install" class="cp-input" readonly spellcheck="false" />
+                      <button type="button" id="cp-cli-copy" class="cp-key-vis-btn" title="複製安裝指令">複製</button>
+                    </div>
+                    <span class="cp-field-hint">把 &lt;ChartPilot 資料夾&gt; 換成本擴充功能所在的資料夾完整路徑。</span>
+                  </li>
+                  <li>登入訂閱：<span id="cp-cli-login-steps"></span></li>
+                  <li>回到這裡按下方「⚡ 測試連線」，狀態變成 ✓ 即完成。</li>
+                </ol>
+              </details>
+            </div>
+
+            <!-- 模型名稱（API 金鑰模式） -->
+            <div class="cp-form-group" id="cp-model-group">
               <label class="cp-field-label" for="cp-model-input">模型名稱 (Model ID，可直接手動輸入任何型號)</label>
               <input
                 type="text"
@@ -421,6 +514,17 @@
                   <span class="cp-pref-sub">數值越低（0.1～0.3），畫線價位計算與 Pine 程式碼語法越穩定精準。</span>
                 </div>
                 <input type="range" id="cp-temp-slider" min="0" max="1" step="0.1" value="0.2" class="cp-range" />
+              </div>
+
+              <div class="cp-pref-row">
+                <div class="cp-pref-text">
+                  <span class="cp-pref-title">模型強度（思考深度）</span>
+                  <span class="cp-pref-sub">越高推理越深，但越慢、花費越多；不支援的模型會自動忽略。</span>
+                </div>
+                <select id="cp-effort-select" class="cp-select">
+                  <!-- 選項由 fillEffortOptions() 依連線方式／廠商填入 -->
+                  <option value="high" selected>高（建議）</option>
+                </select>
               </div>
             </div>
           </div>
@@ -667,6 +771,7 @@
           <!-- 步驟 2：引導設定 API -->
           <div id="cp-ob-step-2" class="cp-settings-pane" hidden>
             <p id="cp-ob-step2-intro" class="cp-ob-intro">最後一步！填入您的 AI API 金鑰即可開始秒讀 K 線與畫圖。所有金鑰僅儲存在您的瀏覽器本機。</p>
+            <p class="cp-field-hint">有 Claude／ChatGPT／Gemini 訂閱？可略過此步，之後到「設定 › 訂閱登入」使用。</p>
 
             <div class="cp-form-group">
               <label class="cp-field-label">選擇供應商或自訂端點</label>
@@ -758,6 +863,75 @@
         </div>
       </div>
       <div id="cp-history-list" class="cp-drawer-list"></div>
+    </div>
+
+    <!-- ==================== 抽屜：市場監控（定時自動重新分析） ==================== -->
+    <div id="cp-monitor-drawer" class="cp-drawer" hidden>
+      <div class="cp-drawer-header">
+        <h3>市場監控</h3>
+        <div class="cp-drawer-header-btns">
+          <button type="button" id="cp-mon-close" class="cp-icon-btn" aria-label="關閉市場監控">✕</button>
+        </div>
+      </div>
+      <div class="cp-mon-body">
+        <div class="cp-form-group">
+          <div class="cp-pref-row">
+            <div class="cp-pref-text">
+              <span class="cp-pref-title">開啟市場監控</span>
+              <span class="cp-pref-sub">開啟後，每隔設定的時間自動重新分析目前圖表。關閉時完全不執行、也不會呼叫 AI。需保持側邊欄開啟且圖表已連線；側邊欄關閉即停止。</span>
+            </div>
+            <input type="checkbox" id="cp-mon-enabled" class="cp-checkbox" />
+          </div>
+        </div>
+
+        <div class="cp-form-group">
+          <label class="cp-field-label" for="cp-mon-value">更新間隔（不設上限，最短 1 秒）</label>
+          <div class="cp-mon-interval-row">
+            <input type="number" id="cp-mon-value" class="cp-input" min="1" step="any" value="15" inputmode="decimal" />
+            <select id="cp-mon-unit" class="cp-select" aria-label="間隔單位">
+              <option value="sec">秒</option>
+              <option value="min" selected>分</option>
+              <option value="hr">時</option>
+              <option value="day">日</option>
+            </select>
+          </div>
+          <p id="cp-mon-iv-msg" class="cp-field-hint cp-warn" hidden></p>
+        </div>
+
+        <div class="cp-form-group">
+          <label class="cp-field-label" for="cp-mon-prompt-src">每次更新要做什麼</label>
+          <select id="cp-mon-prompt-src" class="cp-select"></select>
+          <textarea id="cp-mon-prompt-text" class="cp-input cp-mon-textarea" rows="4" maxlength="4000" placeholder="輸入每次更新要交給 AI 的指令…" hidden></textarea>
+        </div>
+
+        <div class="cp-form-group">
+          <label class="cp-field-label" for="cp-mon-gate">什麼時候才更新</label>
+          <select id="cp-mon-gate" class="cp-select">
+            <option value="always">每次到時間都更新</option>
+            <option value="newBar">只在出現新 K 線時更新</option>
+            <option value="move">只在價格變動達門檻時更新</option>
+          </select>
+          <div id="cp-mon-move-row" class="cp-mon-interval-row" hidden>
+            <span class="cp-pref-sub">收盤價較上次更新變動 ≥</span>
+            <input type="number" id="cp-mon-move" class="cp-input" min="0.01" step="any" value="0.5" inputmode="decimal" />
+            <span class="cp-pref-sub">%</span>
+          </div>
+          <span class="cp-pref-sub">沒達條件時只檢查、不呼叫 AI，可省下額度。</span>
+        </div>
+
+        <div class="cp-form-group">
+          <div class="cp-pref-row">
+            <div class="cp-pref-text">
+              <span class="cp-pref-title">每次更新先清除舊 AI 繪圖</span>
+              <span class="cp-pref-sub">只清 AI 畫的圖（不動你手畫的線）。關閉則保留舊圖、只補畫新的。</span>
+            </div>
+            <input type="checkbox" id="cp-mon-replace" class="cp-checkbox" checked />
+          </div>
+        </div>
+
+        <p id="cp-mon-status" class="cp-field-hint"></p>
+        <p class="cp-field-hint">監控時 AI 只分析目前圖表，不會切換商品或時框，也不會執行清空全部圖表／指標等破壞性操作。結果會存在「歷史對話紀錄」的「市場監控紀錄」（最近 20 則）。</p>
+      </div>
     </div>
   </div>
 

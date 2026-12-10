@@ -1,0 +1,805 @@
+{
+ "oldIds": [
+  "custom",
+  "openai",
+  "anthropic",
+  "gemini",
+  "openrouter"
+ ],
+ "cases": [
+  {
+   "name": "undefined config",
+   "endpoint": {
+    "providerId": "custom",
+    "providerName": "自訂 API 端點 (OpenAI 相容)",
+    "protocol": "openai",
+    "baseUrl": "https://api.openai.com/v1",
+    "apiKey": "",
+    "model": "gpt-6.2-astra",
+    "temperature": 0.2,
+    "reasoningEffort": "high",
+    "keyOptional": true
+   },
+   "configured": false
+  },
+  {
+   "name": "empty config",
+   "config": {},
+   "endpoint": {
+    "providerId": "custom",
+    "providerName": "自訂 API 端點 (OpenAI 相容)",
+    "protocol": "openai",
+    "baseUrl": "https://api.openai.com/v1",
+    "apiKey": "",
+    "model": "gpt-6.2-astra",
+    "temperature": 0.2,
+    "reasoningEffort": "high",
+    "keyOptional": true
+   },
+   "configured": false
+  },
+  {
+   "name": "unknown provider",
+   "config": {
+    "activeProvider": "nope"
+   },
+   "endpoint": {
+    "providerId": "nope",
+    "providerName": "自訂 API 端點 (OpenAI 相容)",
+    "protocol": "openai",
+    "baseUrl": "https://api.openai.com/v1",
+    "apiKey": "",
+    "model": "gpt-6.2-astra",
+    "temperature": 0.2,
+    "reasoningEffort": "high",
+    "keyOptional": true
+   },
+   "configured": false
+  },
+  {
+   "name": "custom: no profiles",
+   "config": {
+    "activeProvider": "custom"
+   },
+   "endpoint": {
+    "providerId": "custom",
+    "providerName": "自訂 API 端點 (OpenAI 相容)",
+    "protocol": "openai",
+    "baseUrl": "https://api.openai.com/v1",
+    "apiKey": "",
+    "model": "gpt-6.2-astra",
+    "temperature": 0.2,
+    "reasoningEffort": "high",
+    "keyOptional": true
+   },
+   "configured": false
+  },
+  {
+   "name": "custom: key set",
+   "config": {
+    "activeProvider": "custom",
+    "temperature": 0.5,
+    "reasoningEffort": "xhigh",
+    "profiles": {
+     "custom": {
+      "protocol": "openai",
+      "baseUrl": "https://api.openai.com/v1",
+      "apiKey": " sk-test ",
+      "model": " m1 "
+     }
+    }
+   },
+   "endpoint": {
+    "providerId": "custom",
+    "providerName": "自訂 API 端點 (OpenAI 相容)",
+    "protocol": "openai",
+    "baseUrl": "https://api.openai.com/v1",
+    "apiKey": "sk-test",
+    "model": "m1",
+    "temperature": 0.5,
+    "reasoningEffort": "xhigh",
+    "keyOptional": true
+   },
+   "configured": true
+  },
+  {
+   "name": "custom: local url no key",
+   "config": {
+    "activeProvider": "custom",
+    "profiles": {
+     "custom": {
+      "protocol": "openai",
+      "baseUrl": "http://localhost:11434/v1",
+      "apiKey": "",
+      "model": "llama"
+     }
+    }
+   },
+   "endpoint": {
+    "providerId": "custom",
+    "providerName": "自訂 API 端點 (OpenAI 相容)",
+    "protocol": "openai",
+    "baseUrl": "http://localhost:11434/v1",
+    "apiKey": "",
+    "model": "llama",
+    "temperature": 0.2,
+    "reasoningEffort": "high",
+    "keyOptional": true
+   },
+   "configured": true
+  },
+  {
+   "name": "custom: remote url no key",
+   "config": {
+    "activeProvider": "custom",
+    "profiles": {
+     "custom": {
+      "protocol": "openai",
+      "baseUrl": "https://x.example/v1",
+      "apiKey": "",
+      "model": "llama"
+     }
+    }
+   },
+   "endpoint": {
+    "providerId": "custom",
+    "providerName": "自訂 API 端點 (OpenAI 相容)",
+    "protocol": "openai",
+    "baseUrl": "https://x.example/v1",
+    "apiKey": "",
+    "model": "llama",
+    "temperature": 0.2,
+    "reasoningEffort": "high",
+    "keyOptional": true
+   },
+   "configured": false
+  },
+  {
+   "name": "custom: empty model",
+   "config": {
+    "activeProvider": "custom",
+    "profiles": {
+     "custom": {
+      "protocol": "openai",
+      "baseUrl": "https://x.example/v1",
+      "apiKey": "k",
+      "model": ""
+     }
+    }
+   },
+   "endpoint": {
+    "providerId": "custom",
+    "providerName": "自訂 API 端點 (OpenAI 相容)",
+    "protocol": "openai",
+    "baseUrl": "https://x.example/v1",
+    "apiKey": "k",
+    "model": "gpt-6.2-astra",
+    "temperature": 0.2,
+    "reasoningEffort": "high",
+    "keyOptional": true
+   },
+   "configured": true
+  },
+  {
+   "name": "openai: no profiles",
+   "config": {
+    "activeProvider": "openai"
+   },
+   "endpoint": {
+    "providerId": "openai",
+    "providerName": "OpenAI 官方",
+    "protocol": "openai",
+    "baseUrl": "https://api.openai.com/v1",
+    "apiKey": "",
+    "model": "gpt-6.2-astra",
+    "temperature": 0.2,
+    "reasoningEffort": "high",
+    "keyOptional": false
+   },
+   "configured": false
+  },
+  {
+   "name": "openai: key set",
+   "config": {
+    "activeProvider": "openai",
+    "temperature": 0.5,
+    "reasoningEffort": "xhigh",
+    "profiles": {
+     "openai": {
+      "protocol": "openai",
+      "baseUrl": "https://api.openai.com/v1",
+      "apiKey": " sk-test ",
+      "model": " m1 "
+     }
+    }
+   },
+   "endpoint": {
+    "providerId": "openai",
+    "providerName": "OpenAI 官方",
+    "protocol": "openai",
+    "baseUrl": "https://api.openai.com/v1",
+    "apiKey": "sk-test",
+    "model": "m1",
+    "temperature": 0.5,
+    "reasoningEffort": "xhigh",
+    "keyOptional": false
+   },
+   "configured": true
+  },
+  {
+   "name": "openai: local url no key",
+   "config": {
+    "activeProvider": "openai",
+    "profiles": {
+     "openai": {
+      "protocol": "openai",
+      "baseUrl": "http://localhost:11434/v1",
+      "apiKey": "",
+      "model": "llama"
+     }
+    }
+   },
+   "endpoint": {
+    "providerId": "openai",
+    "providerName": "OpenAI 官方",
+    "protocol": "openai",
+    "baseUrl": "http://localhost:11434/v1",
+    "apiKey": "",
+    "model": "llama",
+    "temperature": 0.2,
+    "reasoningEffort": "high",
+    "keyOptional": false
+   },
+   "configured": true
+  },
+  {
+   "name": "openai: remote url no key",
+   "config": {
+    "activeProvider": "openai",
+    "profiles": {
+     "openai": {
+      "protocol": "openai",
+      "baseUrl": "https://x.example/v1",
+      "apiKey": "",
+      "model": "llama"
+     }
+    }
+   },
+   "endpoint": {
+    "providerId": "openai",
+    "providerName": "OpenAI 官方",
+    "protocol": "openai",
+    "baseUrl": "https://x.example/v1",
+    "apiKey": "",
+    "model": "llama",
+    "temperature": 0.2,
+    "reasoningEffort": "high",
+    "keyOptional": false
+   },
+   "configured": false
+  },
+  {
+   "name": "openai: empty model",
+   "config": {
+    "activeProvider": "openai",
+    "profiles": {
+     "openai": {
+      "protocol": "openai",
+      "baseUrl": "https://x.example/v1",
+      "apiKey": "k",
+      "model": ""
+     }
+    }
+   },
+   "endpoint": {
+    "providerId": "openai",
+    "providerName": "OpenAI 官方",
+    "protocol": "openai",
+    "baseUrl": "https://x.example/v1",
+    "apiKey": "k",
+    "model": "gpt-6.2-astra",
+    "temperature": 0.2,
+    "reasoningEffort": "high",
+    "keyOptional": false
+   },
+   "configured": true
+  },
+  {
+   "name": "anthropic: no profiles",
+   "config": {
+    "activeProvider": "anthropic"
+   },
+   "endpoint": {
+    "providerId": "anthropic",
+    "providerName": "Anthropic Claude",
+    "protocol": "anthropic",
+    "baseUrl": "https://api.anthropic.com/v1",
+    "apiKey": "",
+    "model": "claude-opus-5-5",
+    "temperature": 0.2,
+    "reasoningEffort": "high",
+    "keyOptional": false
+   },
+   "configured": false
+  },
+  {
+   "name": "anthropic: key set",
+   "config": {
+    "activeProvider": "anthropic",
+    "temperature": 0.5,
+    "reasoningEffort": "xhigh",
+    "profiles": {
+     "anthropic": {
+      "protocol": "anthropic",
+      "baseUrl": "https://api.anthropic.com/v1",
+      "apiKey": " sk-test ",
+      "model": " m1 "
+     }
+    }
+   },
+   "endpoint": {
+    "providerId": "anthropic",
+    "providerName": "Anthropic Claude",
+    "protocol": "anthropic",
+    "baseUrl": "https://api.anthropic.com/v1",
+    "apiKey": "sk-test",
+    "model": "m1",
+    "temperature": 0.5,
+    "reasoningEffort": "xhigh",
+    "keyOptional": false
+   },
+   "configured": true
+  },
+  {
+   "name": "anthropic: local url no key",
+   "config": {
+    "activeProvider": "anthropic",
+    "profiles": {
+     "anthropic": {
+      "protocol": "openai",
+      "baseUrl": "http://localhost:11434/v1",
+      "apiKey": "",
+      "model": "llama"
+     }
+    }
+   },
+   "endpoint": {
+    "providerId": "anthropic",
+    "providerName": "Anthropic Claude",
+    "protocol": "openai",
+    "baseUrl": "http://localhost:11434/v1",
+    "apiKey": "",
+    "model": "llama",
+    "temperature": 0.2,
+    "reasoningEffort": "high",
+    "keyOptional": false
+   },
+   "configured": true
+  },
+  {
+   "name": "anthropic: remote url no key",
+   "config": {
+    "activeProvider": "anthropic",
+    "profiles": {
+     "anthropic": {
+      "protocol": "openai",
+      "baseUrl": "https://x.example/v1",
+      "apiKey": "",
+      "model": "llama"
+     }
+    }
+   },
+   "endpoint": {
+    "providerId": "anthropic",
+    "providerName": "Anthropic Claude",
+    "protocol": "openai",
+    "baseUrl": "https://x.example/v1",
+    "apiKey": "",
+    "model": "llama",
+    "temperature": 0.2,
+    "reasoningEffort": "high",
+    "keyOptional": false
+   },
+   "configured": false
+  },
+  {
+   "name": "anthropic: empty model",
+   "config": {
+    "activeProvider": "anthropic",
+    "profiles": {
+     "anthropic": {
+      "protocol": "openai",
+      "baseUrl": "https://x.example/v1",
+      "apiKey": "k",
+      "model": ""
+     }
+    }
+   },
+   "endpoint": {
+    "providerId": "anthropic",
+    "providerName": "Anthropic Claude",
+    "protocol": "openai",
+    "baseUrl": "https://x.example/v1",
+    "apiKey": "k",
+    "model": "claude-opus-5-5",
+    "temperature": 0.2,
+    "reasoningEffort": "high",
+    "keyOptional": false
+   },
+   "configured": true
+  },
+  {
+   "name": "gemini: no profiles",
+   "config": {
+    "activeProvider": "gemini"
+   },
+   "endpoint": {
+    "providerId": "gemini",
+    "providerName": "Google Gemini",
+    "protocol": "gemini",
+    "baseUrl": "https://generativelanguage.googleapis.com/v1beta",
+    "apiKey": "",
+    "model": "gemini-4-carbon",
+    "temperature": 0.2,
+    "reasoningEffort": "high",
+    "keyOptional": false
+   },
+   "configured": false
+  },
+  {
+   "name": "gemini: key set",
+   "config": {
+    "activeProvider": "gemini",
+    "temperature": 0.5,
+    "reasoningEffort": "xhigh",
+    "profiles": {
+     "gemini": {
+      "protocol": "gemini",
+      "baseUrl": "https://generativelanguage.googleapis.com/v1beta",
+      "apiKey": " sk-test ",
+      "model": " m1 "
+     }
+    }
+   },
+   "endpoint": {
+    "providerId": "gemini",
+    "providerName": "Google Gemini",
+    "protocol": "gemini",
+    "baseUrl": "https://generativelanguage.googleapis.com/v1beta",
+    "apiKey": "sk-test",
+    "model": "m1",
+    "temperature": 0.5,
+    "reasoningEffort": "xhigh",
+    "keyOptional": false
+   },
+   "configured": true
+  },
+  {
+   "name": "gemini: local url no key",
+   "config": {
+    "activeProvider": "gemini",
+    "profiles": {
+     "gemini": {
+      "protocol": "openai",
+      "baseUrl": "http://localhost:11434/v1",
+      "apiKey": "",
+      "model": "llama"
+     }
+    }
+   },
+   "endpoint": {
+    "providerId": "gemini",
+    "providerName": "Google Gemini",
+    "protocol": "openai",
+    "baseUrl": "http://localhost:11434/v1",
+    "apiKey": "",
+    "model": "llama",
+    "temperature": 0.2,
+    "reasoningEffort": "high",
+    "keyOptional": false
+   },
+   "configured": true
+  },
+  {
+   "name": "gemini: remote url no key",
+   "config": {
+    "activeProvider": "gemini",
+    "profiles": {
+     "gemini": {
+      "protocol": "openai",
+      "baseUrl": "https://x.example/v1",
+      "apiKey": "",
+      "model": "llama"
+     }
+    }
+   },
+   "endpoint": {
+    "providerId": "gemini",
+    "providerName": "Google Gemini",
+    "protocol": "openai",
+    "baseUrl": "https://x.example/v1",
+    "apiKey": "",
+    "model": "llama",
+    "temperature": 0.2,
+    "reasoningEffort": "high",
+    "keyOptional": false
+   },
+   "configured": false
+  },
+  {
+   "name": "gemini: empty model",
+   "config": {
+    "activeProvider": "gemini",
+    "profiles": {
+     "gemini": {
+      "protocol": "openai",
+      "baseUrl": "https://x.example/v1",
+      "apiKey": "k",
+      "model": ""
+     }
+    }
+   },
+   "endpoint": {
+    "providerId": "gemini",
+    "providerName": "Google Gemini",
+    "protocol": "openai",
+    "baseUrl": "https://x.example/v1",
+    "apiKey": "k",
+    "model": "gemini-4-carbon",
+    "temperature": 0.2,
+    "reasoningEffort": "high",
+    "keyOptional": false
+   },
+   "configured": true
+  },
+  {
+   "name": "openrouter: no profiles",
+   "config": {
+    "activeProvider": "openrouter"
+   },
+   "endpoint": {
+    "providerId": "openrouter",
+    "providerName": "OpenRouter",
+    "protocol": "openai",
+    "baseUrl": "https://openrouter.ai/api/v1",
+    "apiKey": "",
+    "model": "anthropic/claude-opus-5.5",
+    "temperature": 0.2,
+    "reasoningEffort": "high",
+    "keyOptional": false
+   },
+   "configured": false
+  },
+  {
+   "name": "openrouter: key set",
+   "config": {
+    "activeProvider": "openrouter",
+    "temperature": 0.5,
+    "reasoningEffort": "xhigh",
+    "profiles": {
+     "openrouter": {
+      "protocol": "openai",
+      "baseUrl": "https://openrouter.ai/api/v1",
+      "apiKey": " sk-test ",
+      "model": " m1 "
+     }
+    }
+   },
+   "endpoint": {
+    "providerId": "openrouter",
+    "providerName": "OpenRouter",
+    "protocol": "openai",
+    "baseUrl": "https://openrouter.ai/api/v1",
+    "apiKey": "sk-test",
+    "model": "m1",
+    "temperature": 0.5,
+    "reasoningEffort": "xhigh",
+    "keyOptional": false
+   },
+   "configured": true
+  },
+  {
+   "name": "openrouter: local url no key",
+   "config": {
+    "activeProvider": "openrouter",
+    "profiles": {
+     "openrouter": {
+      "protocol": "openai",
+      "baseUrl": "http://localhost:11434/v1",
+      "apiKey": "",
+      "model": "llama"
+     }
+    }
+   },
+   "endpoint": {
+    "providerId": "openrouter",
+    "providerName": "OpenRouter",
+    "protocol": "openai",
+    "baseUrl": "http://localhost:11434/v1",
+    "apiKey": "",
+    "model": "llama",
+    "temperature": 0.2,
+    "reasoningEffort": "high",
+    "keyOptional": false
+   },
+   "configured": true
+  },
+  {
+   "name": "openrouter: remote url no key",
+   "config": {
+    "activeProvider": "openrouter",
+    "profiles": {
+     "openrouter": {
+      "protocol": "openai",
+      "baseUrl": "https://x.example/v1",
+      "apiKey": "",
+      "model": "llama"
+     }
+    }
+   },
+   "endpoint": {
+    "providerId": "openrouter",
+    "providerName": "OpenRouter",
+    "protocol": "openai",
+    "baseUrl": "https://x.example/v1",
+    "apiKey": "",
+    "model": "llama",
+    "temperature": 0.2,
+    "reasoningEffort": "high",
+    "keyOptional": false
+   },
+   "configured": false
+  },
+  {
+   "name": "openrouter: empty model",
+   "config": {
+    "activeProvider": "openrouter",
+    "profiles": {
+     "openrouter": {
+      "protocol": "openai",
+      "baseUrl": "https://x.example/v1",
+      "apiKey": "k",
+      "model": ""
+     }
+    }
+   },
+   "endpoint": {
+    "providerId": "openrouter",
+    "providerName": "OpenRouter",
+    "protocol": "openai",
+    "baseUrl": "https://x.example/v1",
+    "apiKey": "k",
+    "model": "anthropic/claude-opus-5.5",
+    "temperature": 0.2,
+    "reasoningEffort": "high",
+    "keyOptional": false
+   },
+   "configured": true
+  }
+ ],
+ "defaultConfig": {
+  "activeProvider": "custom",
+  "temperature": 0.2,
+  "reasoningEffort": "high",
+  "profiles": {
+   "custom": {
+    "protocol": "openai",
+    "baseUrl": "https://api.openai.com/v1",
+    "apiKey": "",
+    "model": "gpt-6.2-astra"
+   },
+   "openai": {
+    "protocol": "openai",
+    "baseUrl": "https://api.openai.com/v1",
+    "apiKey": "",
+    "model": "gpt-6.2-astra"
+   },
+   "anthropic": {
+    "protocol": "anthropic",
+    "baseUrl": "https://api.anthropic.com/v1",
+    "apiKey": "",
+    "model": "claude-opus-5-5"
+   },
+   "gemini": {
+    "protocol": "gemini",
+    "baseUrl": "https://generativelanguage.googleapis.com/v1beta",
+    "apiKey": "",
+    "model": "gemini-4-carbon"
+   },
+   "openrouter": {
+    "protocol": "openai",
+    "baseUrl": "https://openrouter.ai/api/v1",
+    "apiKey": "",
+    "model": "anthropic/claude-opus-5.5"
+   }
+  }
+ },
+ "presets": {
+  "custom": {
+   "id": "custom",
+   "name": "自訂 API 端點 (OpenAI 相容)",
+   "protocol": "openai",
+   "defaultBaseUrl": "https://api.openai.com/v1",
+   "defaultModel": "gpt-6.2-astra",
+   "suggestedModels": [
+    "gpt-6.2-astra",
+    "gpt-6.2-sol",
+    "claude-opus-5-5",
+    "gemini-4-carbon",
+    "deepseek-v4-pro"
+   ],
+   "placeholderUrl": "https://your-api-endpoint.com/v1",
+   "placeholderKey": "sk-...",
+   "keyOptional": true,
+   "hint": "支援任何相容 OpenAI /v1/chat/completions 格式的中轉站、企業閘道、OneAPI、NewAPI、DeepSeek、xAI 或本地 Ollama (http://localhost:11434/v1)。"
+  },
+  "openai": {
+   "id": "openai",
+   "name": "OpenAI 官方",
+   "protocol": "openai",
+   "defaultBaseUrl": "https://api.openai.com/v1",
+   "defaultModel": "gpt-6.2-astra",
+   "suggestedModels": [
+    "gpt-6.2-astra",
+    "gpt-6.2-sol",
+    "gpt-6.1-terra",
+    "gpt-6-luna"
+   ],
+   "placeholderUrl": "https://api.openai.com/v1",
+   "placeholderKey": "sk-proj-...",
+   "keyOptional": false,
+   "hint": "直連 OpenAI 官方 API，完整支援串流輸出、圖片視覺分析與多輪工具呼叫。"
+  },
+  "anthropic": {
+   "id": "anthropic",
+   "name": "Anthropic Claude",
+   "protocol": "anthropic",
+   "defaultBaseUrl": "https://api.anthropic.com/v1",
+   "defaultModel": "claude-opus-5-5",
+   "suggestedModels": [
+    "claude-opus-5-5",
+    "claude-sonnet-5-5",
+    "claude-haiku-5-5"
+   ],
+   "placeholderUrl": "https://api.anthropic.com/v1",
+   "placeholderKey": "sk-ant-...",
+   "keyOptional": false,
+   "hint": "採用 Anthropic 原生 /v1/messages 協議（亦支援相容 Claude 原生格式的反向代理端點），撰寫 Pine Script v6 能力極強。"
+  },
+  "gemini": {
+   "id": "gemini",
+   "name": "Google Gemini",
+   "protocol": "gemini",
+   "defaultBaseUrl": "https://generativelanguage.googleapis.com/v1beta",
+   "defaultModel": "gemini-4-carbon",
+   "suggestedModels": [
+    "gemini-4-carbon",
+    "gemini-4-neon",
+    "gemini-4-hydrogen",
+    "gemini-3.8-flash"
+   ],
+   "placeholderUrl": "https://generativelanguage.googleapis.com/v1beta",
+   "placeholderKey": "AIzaSy...",
+   "keyOptional": false,
+   "hint": "採用 Google Gemini 原生 v1beta 協議，支援長上下文、圖表視覺辨識與 Function Calling。"
+  },
+  "openrouter": {
+   "id": "openrouter",
+   "name": "OpenRouter",
+   "protocol": "openai",
+   "defaultBaseUrl": "https://openrouter.ai/api/v1",
+   "defaultModel": "anthropic/claude-opus-5.5",
+   "suggestedModels": [
+    "anthropic/claude-opus-5.5",
+    "anthropic/claude-sonnet-5.5",
+    "openai/gpt-6.2-astra",
+    "google/gemini-4-carbon",
+    "deepseek/deepseek-v4.1-flash"
+   ],
+   "placeholderUrl": "https://openrouter.ai/api/v1",
+   "placeholderKey": "sk-or-v1-...",
+   "keyOptional": false,
+   "hint": "透過單一 OpenRouter 金鑰即可自由切換 Claude、GPT、Gemini、DeepSeek 等數百種模型。"
+  }
+ }
+}
