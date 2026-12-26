@@ -3,7 +3,38 @@
  */
 
 import {
+  msgImages,
+  MAX_IMAGES_PER_MESSAGE,
+  MAX_TOTAL_IMAGE_BYTES,
+  isSupportedImageDataUrl,
+  totalImageBase64Bytes,
+} from '../lib/msg-images.js';
+import {
+  FILE_INPUT_ACCEPT,
+  isTextAttachment,
+  decodeTextFile,
+  makeAttachment,
+  buildFilesPrompt,
+  fitFilesToLimits,
+  MAX_FILES_PER_MESSAGE,
+  MAX_FILE_CHARS,
+  MAX_TOTAL_FILE_CHARS,
+} from '../lib/msg-files.js';
+import {
+  createInjectQueue,
+  createLiveInject,
+  injectChipLabel,
+  combineItems,
+  mergeInjectedIntoHistory,
+} from '../lib/inject-queue.js';
+import {
   PROVIDER_PRESETS,
+  CLI_VENDORS,
+  REASONING_EFFORT_LEVELS,
+  resolveCliVendorId,
+  clampCliEffort,
+  cliModelOf,
+  cliEffortOf,
   getApiConfig,
   saveApiConfig,
   getActiveEndpoint,
@@ -23,17 +54,92 @@ import {
   clearAllSessions,
   getLocalDrawingsForSymbol,
   saveLocalDrawingsForSymbol,
+  deleteLocalDrawingsForSymbol,
+  getPineVersions,
+  addPineVersion,
+  finalizePineLoopVersions,
 } from '../lib/storage.js';
 import { resolveApiEndpointUrl, testEndpointConnection } from '../lib/llm.js';
+import { cliErrorText, checkCliVersion, runCliUpdate } from '../lib/cli-bridge.js';
+import { getCliAccount } from '../lib/cli-account.js';
+import {
+  catalogTarget,
+  readCatalog,
+  entryFor,
+  refreshCatalog,
+  runModelSync,
+  mergeModelList,
+  upgradeCandidates,
+  isAutoLatest,
+  setAutoLatest,
+  catalogStatusText,
+  switchNoticeText,
+  MAX_CHIPS,
+} from '../lib/model-catalog.js';
 import { runAgentTurn } from '../lib/agent.js';
+import {
+  createMonitor,
+  parseInterval,
+  intervalWarnings,
+  formatCountdown,
+  MONITOR_SESSION_ID,
+} from '../lib/monitor.js';
 import { buildTranscriptToPinePrompt } from '../lib/prompts.js';
 import { renderMarkdown, escapeHtml } from '../lib/markdown.js';
+import { initLearningPanel } from './learning-panel.js';
+import { createPaperRuntime } from '../lib/paper/tools.js';
+import { initPaperPanel } from './paper-panel.js';
+import { mountTunePanel } from './tune-panel.js';
+import { isTuneRunning } from '../lib/tune/runner.js';
+import { getUpdateStatus } from '../lib/update-check.js';
+import {
+  buildAnalysisExport,
+  buildExportFilenames,
+  dataUrlToBytes,
+} from '../lib/analysis-export.js';
+import {
+  createAutoLoadGuard,
+  isSymbolChange,
+  makeAutoLoadKey,
+  mergeSavedSpecs,
+  planTurnSave,
+  sameSymbol,
+  shouldReplaceSaved,
+  turnTouchedDrawings,
+} from '../lib/drawing-keep.js';
+import {
+  PINE_LOOP_MAX_ROUNDS,
+  PINE_LOOP_MAX_TIMEFRAMES,
+  VERSION_STATUS_TEXT,
+  autoScriptName,
+  autoSendState,
+  buildAutoTurnLabel,
+  buildCompileFixPrompt,
+  buildScreenshotJudgePrompt,
+  captureTimeframeShots,
+  checkLoopContext,
+  createLoopState,
+  decideAfterCheck,
+  decideAfterTurn,
+  loopResultText,
+  loopSleep,
+  makeVersionEntry,
+  maybeAutoSave,
+  errorsKey,
+  pineVersionFilename,
+  planScreenshotTimeframes,
+  shouldStartLoop,
+  summarizeStudyValues,
+  turnWroteCode,
+} from '../lib/pine-loop.js';
+import { recordTokenCount, tokenCountFromErrors } from '../lib/pine-preflight.js';
 
 // ── 訊息操作列圖示（S3 存成範本 / C1 複製 / R1 重新生成）──────
 const ICON_MSG_SAVE = `<svg viewBox="0 0 24 24" fill="none" width="14" height="14" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M14 2v6h6M12 11v6M9 14h6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>`;
 const ICON_MSG_COPY = `<svg viewBox="0 0 24 24" fill="none" width="14" height="14" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2" stroke="currentColor" stroke-width="1.8"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>`;
 const ICON_MSG_REGEN = `<svg viewBox="0 0 24 24" fill="none" width="14" height="14" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M21 3v5h-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
-const ICON_MSG_CHECK = `<svg viewBox="0 0 24 24" fill="none" width="14" height="14" aria-hidden="true"><path d="M20 6L9 17l-5-5" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const ICON_MSG_EXPORT = `<svg viewBox="0 0 24 24" fill="none" width="14" height="14" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 19h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>`;
+const ICON_MSG_CHECK =`<svg viewBox="0 0 24 24" fill="none" width="14" height="14" aria-hidden="true"><path d="M20 6L9 17l-5-5" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
 // ── 應用全域狀態 ─────────────────────────────────────────────
 let apiConfig = null;
@@ -44,6 +150,8 @@ let activeSettingsTab = 'api';
 let prefs = {
   confirmDestructive: true,
   autoVerifyPine: true,
+  pineLoopBack: true,
+  pineAutoSave: false,
   defaultMode: 'copilot',
   chatFontSize: 13,
   uiFontSize: 12,
@@ -56,14 +164,25 @@ let prefs = {
 let activeMode = 'copilot';
 let sessionId = createId();
 let sessionLastSymbol = '';
-let uiMessages = []; // [{ id, role: 'user'|'ai', text, image?, pasted?, streaming?, phase?, thinking?, tools?, showDetails?, elapsedMs?, failed? }]
+let uiMessages = []; // [{ id, role: 'user'|'ai', text, images?, pasted?, streaming?, phase?, thinking?, tools?, showDetails?, elapsedMs?, failed? }]
 let llmHistory = []; // 傳給 LLM 的標準對話歷史
+let tunePanel = null; // Pine 模式的自動調參面板
 let isGenerating = false;
 let activeAbortController = null;
+// P4：Pine loop back 自動檢查迴圈狀態（見 src/lib/pine-loop.js）
+let pineLoop = null; // createLoopState() 的結果；null = 沒有進行中的迴圈
+let pineLoopAbort = null; // 檢查階段（加到圖表、等待、截圖）的 AbortController
+let pineLoopBusy = false; // 檢查階段進行中（停止鍵可中止）
+let pineLoopLastResult = ''; // 最近一次迴圈結果（顯示在開關旁）
+let pineVersionsCache = [];
+// 執行中送出的訊息：下一個工具邊界插入；沒插入的在回合結束後自動送出（停止／錯誤時退回輸入框）
+const injectQueue = createInjectQueue();
+let liveInject = null; // 目前 CLI 回合的即時插入通道（API 模式為 null）
 
 let chartState = { connected: false, symbol: '', interval: '', charts: [], activeIndex: 0 };
-let attachedImage = null;
+let attachedImages = []; // 待送出的附圖（最多 MAX_IMAGES_PER_MESSAGE 張）
 let attachedText = null;
+let attachedFiles = []; // 待送出的文字／JSON 檔案 [{ name, chars, truncated, text }]
 let transcriptMode = false;
 let editingTemplateId = null;
 let draggingTemplateId = null;
@@ -85,6 +204,20 @@ function formatDuration(ms) {
   const sec = (ms / 1000).toFixed(1);
   return ms < 60000 ? `${sec} 秒` : `${Math.floor(ms / 60000)} 分 ${Math.round((ms % 60000) / 1000)} 秒`;
 }
+
+// 生成中的已耗時（整秒），讓長時間思考時使用者看得到仍在進行
+function formatElapsed(ms) {
+  const t = Math.max(0, Math.floor(ms / 1000));
+  return t < 60 ? `已 ${t} 秒` : `已 ${Math.floor(t / 60)} 分 ${t % 60} 秒`;
+}
+
+// 每秒只更新耗時文字，不重繪整個訊息列表
+setInterval(() => {
+  for (const node of document.querySelectorAll('.cp-live-elapsed[data-started]')) {
+    const started = Number(node.dataset.started);
+    if (started) node.textContent = formatElapsed(Date.now() - started);
+  }
+}, 1000);
 
 // ── DOM 元素參照 ─────────────────────────────────────────────
 const el = {
@@ -145,7 +278,7 @@ const el = {
   promptInput: document.getElementById('cp-prompt-input'),
   sendBtn: document.getElementById('cp-send-btn'),
   sendIcon: document.getElementById('cp-send-icon'),
-  stopIcon: document.getElementById('cp-stop-icon'),
+  stopBtn: document.getElementById('cp-stop-btn'),
 
   // 設定彈窗（API 連線 ＋ 外觀與個人設定）
   settingsModal: document.getElementById('cp-settings-modal'),
@@ -166,10 +299,52 @@ const el = {
   modelInput: document.getElementById('cp-model-input'),
   modelChips: document.getElementById('cp-model-chips'),
   testResult: document.getElementById('cp-test-result'),
+  protoGroup: document.getElementById('cp-proto-group'),
+  urlGroup: document.getElementById('cp-url-group'),
+  keyGroup: document.getElementById('cp-key-group'),
+  modeToggle: document.getElementById('cp-mode-toggle'),
+  apiTabsGroup: document.getElementById('cp-api-tabs-group'),
+  modelGroup: document.getElementById('cp-model-group'),
+  cliStatus: document.getElementById('cp-cli-status'),
+  cliModel: document.getElementById('cp-cli-model'),
+  cliModelCustom: document.getElementById('cp-cli-model-custom'),
+  cliLoginSteps: document.getElementById('cp-cli-login-steps'),
+  cliGuide: document.getElementById('cp-cli-guide'),
+  cliGroup: document.getElementById('cp-cli-group'),
+  cliVendor: document.getElementById('cp-cli-vendor'),
+  cliWarning: document.getElementById('cp-cli-warning'),
+  cliInstall: document.getElementById('cp-cli-install'),
+  cliExtId: document.getElementById('cp-cli-ext-id'),
+  cliCopy: document.getElementById('cp-cli-copy'),
+  cliVersion: document.getElementById('cp-cli-version'),
+  cliAccountRow: document.getElementById('cp-cli-account-row'),
+  cliAccount: document.getElementById('cp-cli-account'),
+  cliAccountRefresh: document.getElementById('cp-cli-account-refresh'),
+  modelRefresh: document.getElementById('cp-model-refresh'),
+  modelAuto: document.getElementById('cp-model-auto'),
+  modelStatus: document.getElementById('cp-model-status'),
+  modelNotice: document.getElementById('cp-model-notice'),
+  cliModelRefresh: document.getElementById('cp-cli-model-refresh'),
+  cliModelAuto: document.getElementById('cp-cli-model-auto'),
+  cliModelStatus: document.getElementById('cp-cli-model-status'),
+  cliModelNotice: document.getElementById('cp-cli-model-notice'),
+  obModelNotice: document.getElementById('cp-ob-model-notice'),
+  cliUpdate: document.getElementById('cp-cli-update'),
+  cliUpdateText: document.getElementById('cp-cli-update-text'),
+  cliUpdateCmd: document.getElementById('cp-cli-update-cmd'),
+  cliUpdateCopy: document.getElementById('cp-cli-update-copy'),
+  cliUpdateBtn: document.getElementById('cp-cli-update-btn'),
+  cliUpdateCheck: document.getElementById('cp-cli-update-check'),
+  cliUpdateLog: document.getElementById('cp-cli-update-log'),
+  cliBypass: document.getElementById('cp-cli-bypass'),
+  cliProxyNote: document.getElementById('cp-cli-proxy-note'),
   prefConfirm: document.getElementById('cp-pref-confirm'),
   prefVerifyPine: document.getElementById('cp-pref-verify-pine'),
+  prefPineLoop: document.getElementById('cp-pref-pine-loop'),
+  prefPineAutoSave: document.getElementById('cp-pref-pine-autosave'),
   tempSlider: document.getElementById('cp-temp-slider'),
   tempVal: document.getElementById('cp-temp-val'),
+  effortSelect: document.getElementById('cp-effort-select'),
   chatFontPresets: document.getElementById('cp-chat-font-presets'),
   chatFontSlider: document.getElementById('cp-chat-font-slider'),
   chatFontVal: document.getElementById('cp-chat-font-val'),
@@ -228,7 +403,19 @@ const el = {
 
   // 內嵌範本與歷史抽屜
   settingsVersion: document.getElementById('cp-settings-version'),
+  checkUpdateBtn: document.getElementById('cp-check-update-btn'),
+  updateNotice: document.getElementById('cp-update-notice'),
+  updateNoticeText: document.getElementById('cp-update-notice-text'),
+  updateNoticeLink: document.getElementById('cp-update-notice-link'),
+  updateNoticeHint: document.getElementById('cp-update-notice-hint'),
   pinnedBar: document.getElementById('cp-pinned-bar'),
+  pineLoopBar: document.getElementById('cp-pine-loop-bar'),
+  pineLoopCheck: document.getElementById('cp-pine-loop-check'),
+  pineLoopStatus: document.getElementById('cp-pine-loop-status'),
+  pineVersionsBtn: document.getElementById('cp-pine-versions-btn'),
+  pineVersionsModal: document.getElementById('cp-pine-versions-modal'),
+  pineVersionsClose: document.getElementById('cp-pine-versions-close'),
+  pineVersionsList: document.getElementById('cp-pine-versions-list'),
   resetTplBtn: document.getElementById('cp-reset-tpl-btn'),
   addTplBtn: document.getElementById('cp-add-tpl-btn'),
   tplTabs: document.getElementById('cp-tpl-tabs'),
@@ -410,26 +597,33 @@ function applyProfileToUi() {
 }
 
 // ── 2. 圖表連線與指令橋接 ────────────────────────────────────
-async function execOnChart(tool, params = {}) {
+/** tabId：指定圖表分頁（自動調參用）；不給就用目前的 TradingView 分頁 */
+async function execOnChart(tool, params = {}, { tabId } = {}) {
   try {
     const res = await chrome.runtime.sendMessage({
       type: 'PANEL_EXEC',
       tool,
       params,
+      ...(tabId != null && { tabId }),
     });
     if (!res || res.ok === false) {
       return {
         status: 'error',
+        ...(res?.tabGone && { tabGone: true }),
         result: {
           error: res?.result?.error || res?.error || '無法連線至 TradingView 圖表。',
         },
       };
     }
-    return { status: res.status || 'ok', result: res.result };
+    // image：截圖等附帶影像要一起帶回，executor 才放得進 execOut.image
+    return { status: res.status || 'ok', result: res.result, ...(res.image ? { image: res.image } : {}), ...(res.tabId != null && { tabId: res.tabId }) };
   } catch (err) {
     return { status: 'error', result: { error: err?.message || String(err) } };
   }
 }
+
+// D3：上一次看到的商品；換了商品就重置該商品的「自動載入一次」防護，A→B→A 回到 A 時才會再載入
+let lastSeenChartSymbol = '';
 
 async function refreshChartContext() {
   try {
@@ -452,13 +646,19 @@ async function refreshChartContext() {
   } catch (_) {
     chartState.connected = false;
   }
+  if (isSymbolChange(lastSeenChartSymbol, chartState.symbol)) {
+    autoLoadGuard.resetSymbol(chartState.symbol);
+  }
+  if (chartState.symbol) lastSeenChartSymbol = chartState.symbol;
   renderChartBar();
   void maybeAutoLoadLocalDrawings();
 }
 
 // ── 自動載入本機繪圖：切換商品或 TradingView 重新整理後，若本機有存檔就直接畫回圖表 ──
-// 以「頁面工作階段 ID + 商品」為單位只自動載入一次，使用者按「清除 AI 繪圖」後不會又被自動畫回來。
-const autoLoadedKeys = new Set();
+// 以「頁面工作階段 ID + 商品」為單位只自動載入一次（使用者按「清除 AI 繪圖」後不會又被自動畫回來）；
+// 但偵測到商品切換時會重置新商品的防護（見 refreshChartContext），所以切走再切回來會再載入。
+// 圖上已有 AI 繪圖（get_ai_drawings 已剔除不在圖上的幽靈項目）時不載入，因此不會重複繪製。
+const autoLoadGuard = createAutoLoadGuard();
 let autoLoadInFlight = false;
 
 async function maybeAutoLoadLocalDrawings() {
@@ -471,9 +671,9 @@ async function maybeAutoLoadLocalDrawings() {
 
     const cur = await execOnChart('get_ai_drawings', {});
     if (cur.status !== 'ok') return;
-    const key = `${cur.result?.bridgeSession || 'na'}|${cur.result?.symbol || chartState.symbol}`;
-    if (autoLoadedKeys.has(key)) return;
-    autoLoadedKeys.add(key);
+    const key = makeAutoLoadKey(cur.result?.bridgeSession, cur.result?.symbol || chartState.symbol);
+    if (autoLoadGuard.has(key)) return;
+    autoLoadGuard.add(key);
 
     // 圖上已經有本擴充功能的 AI 繪圖（例如剛請 AI 畫好）就不覆蓋
     if ((cur.result?.count || 0) > 0) return;
@@ -581,7 +781,13 @@ async function handleSaveToTvCloud() {
       return;
     }
     const r = res.result || {};
-    if (r.savedCount > 0) {
+    const errs = Array.isArray(r.errors) ? r.errors : [];
+    if (errs.length > 0) {
+      const first = errs[0];
+      const firstMsg = typeof first === 'string' ? first : `${first?.shape ? `${first.shape}：` : ''}${first?.error || ''}`;
+      const savedPart = r.savedCount > 0 ? `已存 ${r.savedCount} 個；` : '';
+      showDrawToast(`${savedPart}${errs.length} 個圖形未能存入雲端（仍保留為暫存）。${firstMsg}`, 'warn');
+    } else if (r.savedCount > 0) {
       showDrawToast(`✓ ${r.note || `已儲存 ${r.savedCount} 個繪圖至 TradingView`}`, r.cloudSaved ? 'ok' : 'warn');
     } else {
       showDrawToast(r.error || '目前圖表上沒有可儲存的 AI 繪圖。', 'warn');
@@ -605,6 +811,127 @@ async function handleSaveToLocal() {
     await saveLocalDrawingsForSymbol(sym, specs);
     showDrawToast(`✓ 已將 ${specs.length} 個 AI 繪圖儲存在本機擴充功能（${shortSymbol(sym)}）`, 'ok');
   });
+}
+
+/**
+ * D2：AI 回合結束後自動把圖上目前的 AI 繪圖存到本機（cp_local_drawings），切換商品再回來才有東西可還原。
+ * 條件見 planTurnSave：本輪有成功執行繪圖工具（或 clear_ai_drawings 清到零張），且商品與回合開始時相同。
+ * 每個符合條件的回合只寫一次；失敗只吞掉（仍可手動按「儲存本機」）。
+ */
+async function autoSaveAiDrawingsAfterTurn(tools, startSymbol, { preCleared = false } = {}) {
+  try {
+    const ran = (Array.isArray(tools) ? tools : []).filter((t) => t && t.status === 'ok');
+    // 先用工具清單快速排除（多數回合沒畫圖，不必再問圖表）；範本先清舊圖（preCleared）也要存
+    if (!preCleared && !turnTouchedDrawings(ran)) return;
+    if (!chartState.connected || !startSymbol) return;
+    const res = await execOnChart('get_ai_drawings', {});
+    if (res.status !== 'ok') return;
+    const endSymbol = res.result?.symbol || '';
+    const specs = Array.isArray(res.result?.specs) ? res.result.specs : [];
+    const plan = planTurnSave({ startSymbol, endSymbol, tools: ran, specsCount: specs.length, preCleared });
+    if (!plan.save) return;
+    // X1：本輪有清除工具 → 以目前圖上為準（取代）；否則與已存的合併去重，避免存檔被縮小
+    // P8：remove_drawing（D1）或範本先清舊圖（D2）也改用取代，被刪／被清的圖不會從已存清單復活
+    const cleared = shouldReplaceSaved(ran, { preCleared });
+    let saved = null;
+    if (!cleared) saved = await getLocalDrawingsForSymbol(endSymbol).catch(() => null);
+    const toSave = mergeSavedSpecs({ saved: saved?.specs, current: specs, cleared });
+    await saveLocalDrawingsForSymbol(endSymbol, toSave);
+    showDrawToast(
+      toSave.length
+        ? `✓ 已自動保留 ${toSave.length} 個 AI 繪圖（${shortSymbol(endSymbol)}），切換商品再回來會自動還原`
+        : `已清空 ${shortSymbol(endSymbol)} 的本機 AI 繪圖存檔`,
+      'ok'
+    );
+    void refreshDrawBarState();
+  } catch (_) {
+    // 自動保留失敗不打擾使用者
+  }
+}
+
+// ── D4：匯出分析（JSON + 截圖 .jpg + 每個 Pine 區塊一個 .pine）──────────
+let exportBusy = false;
+
+function downloadBlobFile(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+async function exportAnalysisForMessage(msg, btn) {
+  if (exportBusy) return;
+  const text = (msg?.text || '').trim();
+  if (!text) return;
+  exportBusy = true;
+  if (btn) btn.disabled = true;
+  try {
+    await refreshChartContext();
+    const sym = msg.symbol || chartState.symbol || sessionLastSymbol || '';
+    const interval = msg.interval || (sameSymbol(sym, chartState.symbol) ? chartState.interval : '') || '';
+
+    // 截圖：與 📷 按鈕同一條路徑（CAPTURE_CHART）。圖表現在顯示的不是這則分析的商品時不截（避免附上錯誤的圖）
+    let screenshot = null;
+    let screenshotNote = '';
+    if (!chartState.connected) {
+      screenshotNote = '未偵測到 TradingView 圖表，未附截圖';
+    } else if (sym && chartState.symbol && !sameSymbol(sym, chartState.symbol)) {
+      screenshotNote = `圖表目前顯示 ${shortSymbol(chartState.symbol)}，與此分析的 ${shortSymbol(sym)} 不同，未附截圖`;
+    } else {
+      try {
+        const res = await chrome.runtime.sendMessage({ type: 'CAPTURE_CHART' });
+        if (res?.ok && res.dataUrl) screenshot = res.dataUrl;
+        else screenshotNote = res?.error || '擷取圖表畫面失敗';
+      } catch (err) {
+        screenshotNote = `擷取圖表畫面失敗：${err?.message || String(err)}`;
+      }
+    }
+
+    let drawings = null;
+    try {
+      drawings = sym ? await getLocalDrawingsForSymbol(sym) : null;
+    } catch (_) {}
+
+    const created = msg.startedAt || Date.now();
+    const data = buildAnalysisExport({
+      symbol: sym,
+      interval,
+      text: msg.text || '',
+      drawings,
+      screenshot,
+      screenshotNote,
+      now: created,
+      exportedAt: Date.now(),
+    });
+    const names = buildExportFilenames({ symbol: sym, date: created, pineCount: data.pineBlocks.length });
+
+    const files = [{ name: names.json, blob: new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }) }];
+    const img = screenshot ? dataUrlToBytes(screenshot) : null;
+    if (img) files.push({ name: names.jpg, blob: new Blob([img.bytes], { type: img.mime || 'image/jpeg' }) });
+    data.pineBlocks.forEach((code, i) => {
+      files.push({ name: names.pine[i], blob: new Blob([code], { type: 'text/plain;charset=utf-8' }) });
+    });
+    for (let i = 0; i < files.length; i++) {
+      if (i > 0) await new Promise((r) => setTimeout(r, 250)); // 連續下載間隔一下，避免瀏覽器擋掉
+      downloadBlobFile(files[i].blob, files[i].name);
+    }
+    const parts = [`${files.length} 個檔案`];
+    if (data.pineBlocks.length) parts.push(`${data.pineBlocks.length} 個 Pine`);
+    parts.push(`${data.drawings.count} 個繪圖規格`);
+    showDrawToast(
+      `✓ 已匯出分析：${parts.join('、')}${screenshot ? '' : `（${screenshotNote || '未附截圖'}）`}`,
+      screenshot ? 'ok' : 'warn'
+    );
+  } catch (err) {
+    showDrawToast(`匯出分析失敗：${err?.message || String(err)}`, 'err');
+  } finally {
+    exportBusy = false;
+    if (btn) btn.disabled = false;
+  }
 }
 
 async function handleLoadFromLocal() {
@@ -636,8 +963,25 @@ async function handleClearAiDrawings() {
       return;
     }
     const n = res.result?.removedDrawings || 0;
+    // X2：手動清除也刪除目前商品的本機存檔，否則切換商品再回來又會被自動還原
+    const sym = res.result?.symbol || chartState.symbol;
+    let saveRemoved = false;
+    if (sym) {
+      try {
+        const had = await getLocalDrawingsForSymbol(sym);
+        await deleteLocalDrawingsForSymbol(sym);
+        saveRemoved = Boolean(had?.specs?.length);
+      } catch (_) {
+        // 刪除存檔失敗不影響清除結果
+      }
+    }
     if (n > 0) {
-      showDrawToast(`✓ 已清除 ${n} 個 AI 繪圖（保留您原本在 TradingView 的所有繪圖）`, 'ok');
+      showDrawToast(
+        `✓ 已清除 ${n} 個 AI 繪圖${saveRemoved ? '，並同步刪除本機存檔（切換商品再回來不會還原）' : ''}（保留您原本在 TradingView 的所有繪圖）`,
+        'ok'
+      );
+    } else if (saveRemoved) {
+      showDrawToast('目前圖表上沒有暫存繪圖；已刪除本機存檔（切換商品再回來不會還原）。', 'ok');
     } else {
       showDrawToast('目前圖表上沒有本擴充功能畫出的暫存繪圖。', 'warn');
     }
@@ -649,20 +993,489 @@ function updateHeaderApiStatus() {
   const ep = getActiveEndpoint(apiConfig);
   const configured = isEndpointConfigured(ep);
   el.apiPillBtn.classList.toggle('unconfigured', !configured);
-  el.apiPillText.textContent = configured ? ep.model : '未設定 API';
+  el.apiPillText.textContent = configured ? (ep.protocol === 'cli' ? cliPillText(ep) : ep.model) : '未設定 API';
   el.setupCallout.hidden = configured;
+}
+
+// 訂閱制（本機 CLI）：header 小標籤「廠商 · 模型」、OpenAI 條款風險提示、helper 安裝指令
+function cliPillText(ep) {
+  const label = CLI_VENDORS[ep.cliVendor]?.label || 'CLI';
+  return ep.model ? `${label} · ${ep.model}` : label;
+}
+
+const EFFORT_LABELS = {
+  none: '無（不思考）',
+  low: '低（最快、最省）',
+  medium: '中',
+  high: '高（建議）',
+  xhigh: '很高',
+  max: '最高（最慢、最貴）',
+};
+const EFFORT_SHORT = { none: '無', low: '低', medium: '中', high: '高', xhigh: '很高', max: '最高' };
+const CLI_CUSTOM_MODEL = '__custom__';
+
+// 設定視窗的暫存狀態（只存在記憶體）：最近選的 API 供應商、目前畫面上顯示的 CLI 廠商、各廠商 helper 狀態
+let draftLastApiProvider = 'custom';
+let renderedCliVendor = 'claude';
+const cliStatusByVendor = {};
+// 各廠商的「版本／更新」狀態（只存在記憶體）：{ outdated, version, minVersion, command, busy, log, note, proxyNote }
+const cliUpdateByVendor = {};
+let cliUpdateAbort = null;
+
+/** 強度下拉選單：訂閱模式＝該廠商的有效清單；API 模式＝全域清單（REASONING_EFFORT_LEVELS 不變） */
+function fillEffortOptions(vendorId, selected) {
+  const levels = vendorId ? CLI_VENDORS[resolveCliVendorId(vendorId)].efforts : REASONING_EFFORT_LEVELS;
+  const fallback = vendorId ? clampCliEffort(vendorId, selected) : (levels.includes(selected) ? selected : 'high');
+  el.effortSelect.innerHTML = '';
+  for (const lv of levels) {
+    const o = document.createElement('option');
+    o.value = lv;
+    o.textContent = EFFORT_LABELS[lv] || lv;
+    el.effortSelect.appendChild(o);
+  }
+  el.effortSelect.value = fallback;
+}
+
+/** helper 狀態標籤：未檢查 / 檢查中 / ✓ / ✗（只存在記憶體，每次開設定視窗重置） */
+function renderCliStatus(vendorId) {
+  const st = cliStatusByVendor[vendorId] || { state: 'unknown', text: '未檢查', title: '' };
+  el.cliStatus.dataset.state = st.state;
+  el.cliStatus.textContent = st.text;
+  el.cliStatus.title = st.title || '';
+}
+
+function setCliStatus(vendorId, state, text, title = '') {
+  cliStatusByVendor[vendorId] = { state, text, title };
+  if (renderedCliVendor === vendorId) renderCliStatus(vendorId);
+}
+
+/** CLI 版本／更新區塊：版本過舊時顯示需要的版本、手動指令與「一鍵更新」 */
+function renderCliUpdate(vendorId) {
+  const u = cliUpdateByVendor[vendorId] || {};
+  const label = CLI_VENDORS[vendorId]?.label || 'CLI';
+  el.cliVersion.hidden = !u.version;
+  el.cliVersion.textContent = u.version ? `已安裝 ${label} 版本：${u.version}` : '';
+  el.cliUpdate.hidden = !(u.outdated || u.busy || u.note);
+  el.cliUpdateText.classList.toggle('cp-warn', !!u.outdated);
+  el.cliUpdateText.textContent = u.busy
+    ? u.note || '更新中…（可能需要一兩分鐘）'
+    : u.note ||
+      (u.outdated ? `${label} 版本過舊（${u.version || '未知'}），此模型需要 ${u.minVersion || '較新版本'} 或更新版本。` : '');
+  el.cliUpdateCmd.value = u.command || '';
+  el.cliUpdateCopy.disabled = !u.command;
+  el.cliUpdateBtn.hidden = !(u.outdated || u.busy);
+  el.cliUpdateBtn.disabled = !!u.busy;
+  el.cliUpdateCheck.disabled = !!u.busy;
+  el.cliUpdateLog.hidden = !u.log;
+  el.cliUpdateLog.textContent = u.log || '';
+  el.cliProxyNote.hidden = !u.proxyNote;
+  el.cliProxyNote.textContent = u.proxyNote || '';
+}
+function patchCliUpdate(vendorId, patch) {
+  cliUpdateByVendor[vendorId] = { ...(cliUpdateByVendor[vendorId] || {}), ...patch };
+  if (renderedCliVendor === vendorId) renderCliUpdate(vendorId);
+}
+/** helper 回報 proxyBypassed（被略過的本機代理 host:port；未略過則為空）→ 側欄提示文字 */
+function cliProxyNoteText(host) {
+  const h = typeof host === 'string' ? host.trim() : '';
+  return h ? `偵測到本機代理 ${h}，已略過` : '';
+}
+/** helper 回報的版本結果（versionResult / testResult / CLI_OUTDATED 錯誤）→ 更新區塊狀態 */
+function applyCliVersionInfo(vendorId, r) {
+  if (!r) return;
+  patchCliUpdate(vendorId, {
+    outdated: !!r.outdated || r.code === 'CLI_OUTDATED',
+    version: r.cliVersion || r.version || '',
+    minVersion: r.minVersion || r.requiredVersion || '',
+    command: r.updateCommand || '',
+    note: '',
+    proxyNote: cliProxyNoteText(r.proxyBypassed),
+  });
+}
+// 目前 Claude CLI 登入的帳號：每次都請 helper 重讀（不快取）。舊的回覆（seq 已過期）一律丟掉。
+let cliAccountSeq = 0;
+async function loadCliAccount() {
+  const seq = ++cliAccountSeq;
+  el.cliAccount.dataset.state = 'loading';
+  el.cliAccount.textContent = '目前帳號：讀取中…';
+  el.cliAccountRefresh.disabled = true;
+  let r;
+  try {
+    r = await getCliAccount();
+  } catch (err) {
+    r = { ok: false, reason: err?.message || String(err) };
+  }
+  if (seq !== cliAccountSeq) return;
+  el.cliAccountRefresh.disabled = false;
+  if (r.ok && r.email) {
+    el.cliAccount.dataset.state = 'ok';
+    el.cliAccount.textContent = `目前帳號：${r.email}${r.plan ? `（${r.plan}）` : ''}`;
+  } else {
+    el.cliAccount.dataset.state = 'err';
+    el.cliAccount.textContent = `無法讀取帳號（${r.reason || r.error || '未知原因'}）`;
+  }
+}
+async function handleCliVersionCheck() {
+  syncCurrentProviderDraftFromInputs();
+  const ep = getActiveEndpoint(draftApiConfig);
+  if (ep.protocol !== 'cli') return;
+  const vendorId = resolveCliVendorId(ep.cliVendor);
+  patchCliUpdate(vendorId, { note: '檢查版本中…', busy: true, log: '' });
+  let r;
+  try {
+    r = await checkCliVersion(ep);
+  } catch (err) {
+    r = { ok: false, code: err?.code || 'CLI_ERROR', error: err?.message || String(err) };
+  }
+  if (!r.ok) {
+    patchCliUpdate(vendorId, { busy: false, outdated: false, note: `✗ ${cliErrorText(r.code, vendorId, ep.model, r.error)}` });
+    return;
+  }
+  applyCliVersionInfo(vendorId, r);
+  patchCliUpdate(vendorId, { busy: false, note: r.outdated ? '' : `✓ ${CLI_VENDORS[vendorId].label} 版本足夠。` });
+}
+async function handleCliUpdate() {
+  syncCurrentProviderDraftFromInputs();
+  const ep = getActiveEndpoint(draftApiConfig);
+  if (ep.protocol !== 'cli') return;
+  const vendorId = resolveCliVendorId(ep.cliVendor);
+  const cur = cliUpdateByVendor[vendorId] || {};
+  if (cur.busy) return;
+  // 會在你的電腦上執行安裝／更新指令：先讓使用者確認
+  const cmd = cur.command || '（由 helper 決定的固定更新指令）';
+  if (!confirm(`即將在你的電腦上執行：\n${cmd}\n\n確定要更新 ${CLI_VENDORS[vendorId].label} 嗎？`)) return;
+  cliUpdateAbort = new AbortController();
+  const lines = [];
+  patchCliUpdate(vendorId, { busy: true, note: '', log: '' });
+  let r;
+  try {
+    r = await runCliUpdate({
+      vendor: vendorId,
+      signal: cliUpdateAbort.signal,
+      onProgress: (line) => {
+        lines.push(String(line).slice(0, 300));
+        patchCliUpdate(vendorId, { log: lines.slice(-12).join('\n') });
+      },
+    });
+  } catch (err) {
+    r = { ok: false, code: err?.code || 'CLI_ERROR', error: err?.message || String(err), detail: '' };
+  } finally {
+    cliUpdateAbort = null;
+  }
+  if (r.ok) {
+    patchCliUpdate(vendorId, {
+      busy: false,
+      outdated: false,
+      version: r.newVersion || cur.version || '',
+      note: r.unchanged
+        ? `已是最新版（${r.newVersion || r.oldVersion || ''}），版本沒有變動。若仍提示過舊，請手動執行上方指令。`
+        : `✓ 已更新：${r.oldVersion || '?'} → ${r.newVersion || '?'}。請按「檢查版本」或「測試連線」確認。`,
+    });
+  } else {
+    patchCliUpdate(vendorId, {
+      busy: false,
+      note: `✗ ${cliErrorText(r.code, vendorId, ep.model, r.error)}${r.detail ? `（${String(r.detail).slice(0, 200)}）` : ''}。請改在終端機手動執行上方指令。`,
+    });
+  }
+}
+
+function cliInstallCommand() {
+  const id = (typeof chrome !== 'undefined' && chrome.runtime?.id) || '';
+  return `powershell -ExecutionPolicy Bypass -File "<ChartPilot 資料夾>\\helper\\install.ps1" -ExtensionId ${id}`;
+}
+
+/** 目前畫面上 CLI 模型欄位的值（空白＝該廠商預設） */
+function readCliModelInput(vendorId) {
+  const v = CLI_VENDORS[vendorId];
+  if (el.cliModel.value === CLI_CUSTOM_MODEL) return el.cliModelCustom.value.trim() || v.defaultModel;
+  return el.cliModel.value || v.defaultModel;
+}
+
+// ── 模型清單與自動選用最新（邏輯在 src/lib/model-catalog.js） ──
+let catalogState = { entries: {}, tests: {}, notices: {} };
+let modelSyncChain = Promise.resolve();
+// 欄位上目前的模型：判斷手動改選是不是「較舊」時要知道前一個
+let shownModel = '';
+let obShownModel = '';
+
+async function reloadCatalog() {
+  catalogState = await readCatalog();
+}
+
+/** 只在沒有任何生成、設定草稿或引導精靈時才可以改已儲存的模型 */
+function modelSyncIdle() {
+  return !isGenerating && !pineLoopBusy && !pineLoop && !monitor?.getStatus().inFlight
+    && el.settingsModal.hidden && el.obModal.hidden;
+}
+
+/** 背景更新使用中供應商的清單，需要時換到最新模型（不阻塞、不拋錯；一次只跑一個） */
+function syncModels() {
+  modelSyncChain = modelSyncChain.then(async () => {
+    const { switched } = await runModelSync({
+      loadConfig: getApiConfig,
+      saveConfig: (cfg) => {
+        apiConfig = cfg;
+        updateHeaderApiStatus();
+        return saveApiConfig(cfg);
+      },
+      isIdle: modelSyncIdle,
+      onEntry: () => void reloadCatalog(),
+    });
+    await reloadCatalog();
+    if (switched) showDrawToast(switchNoticeText(switched));
+  }).catch((err) => console.warn('model sync failed', err));
+}
+
+function builtinModels(target) {
+  return target.kind === 'cli'
+    ? CLI_VENDORS[target.vendor].models
+    : PROVIDER_PRESETS[target.providerId]?.suggestedModels || [];
+}
+
+/** 抓到的清單合併內建清單 */
+function modelChoices(target, current, max) {
+  const entry = entryFor(catalogState, target);
+  return mergeModelList({ models: entry?.models || [], builtins: builtinModels(target), current, max });
+}
+
+function markModelChips(container, value) {
+  container.querySelectorAll('.cp-model-chip').forEach((c) => {
+    c.classList.toggle('active', c.textContent === value);
+  });
+}
+
+function fillModelChips(container, ids, selected, onPick) {
+  container.innerHTML = '';
+  for (const m of ids) {
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = `cp-model-chip${m === selected ? ' active' : ''}`;
+    chip.textContent = m;
+    chip.addEventListener('click', () => onPick(m));
+    container.appendChild(chip);
+  }
+}
+
+/** 手動選了同系列較舊的模型：關掉該供應商的自動選用，並說明 */
+function noteManualModel(apiCfg, chosen, previous, noticeEl, checkboxEl) {
+  const target = catalogTarget(apiCfg);
+  if (!chosen || !isAutoLatest(apiCfg, target)) return;
+  const entry = entryFor(catalogState, target);
+  // CLI 實測失敗過的 ID 不算「更新的版本」
+  const known = [...(entry?.models || []).map((m) => m.id), ...builtinModels(target), previous]
+    .filter((id) => id && !(target.kind === 'cli' && catalogState.tests[`${target.vendor}:${id}`]?.ok === false));
+  if (!upgradeCandidates(chosen, known).length) return;
+  setAutoLatest(apiCfg, target, false);
+  if (checkboxEl) checkboxEl.checked = false;
+  noticeEl.textContent = `你選了較舊的模型 ${chosen}，已關閉這個供應商的「自動選用最新模型」。`;
+  noticeEl.hidden = false;
+}
+
+/** 勾選框、狀態列、切換提示 */
+function renderModelTools(target, current, ui) {
+  ui.auto.checked = isAutoLatest(draftApiConfig, target);
+  ui.status.textContent = catalogStatusText(entryFor(catalogState, target));
+  const last = catalogState.notices[target.key];
+  ui.notice.textContent = last && last.to === current ? switchNoticeText(last) : '';
+  ui.notice.hidden = !ui.notice.textContent;
+}
+
+function cliModelUi() {
+  return { auto: el.cliModelAuto, status: el.cliModelStatus, notice: el.cliModelNotice };
+}
+
+function apiModelUi() {
+  return { auto: el.modelAuto, status: el.modelStatus, notice: el.modelNotice };
+}
+
+/** CLI 模型下拉：清單 + 「自訂…」。refresh＝清單更新後原地重畫，保留還沒打字的「自訂…」 */
+function renderCliModelOptions(vendorId, model, { refresh = false } = {}) {
+  const v = CLI_VENDORS[vendorId];
+  const target = catalogTarget(draftApiConfig, 'cli');
+  const entry = entryFor(catalogState, target);
+  const unverified = new Set((entry?.models || [])
+    .filter((m) => m.unverified && !catalogState.tests[`${vendorId}:${m.id}`]?.ok)
+    .map((m) => m.id));
+  const list = modelChoices(target, '', Infinity);
+  const keepCustom = refresh && el.cliModel.value === CLI_CUSTOM_MODEL && !el.cliModelCustom.value.trim();
+  el.cliModel.innerHTML = '';
+  for (const m of list) {
+    const o = document.createElement('option');
+    o.value = m;
+    o.textContent = `${m}${m === v.defaultModel ? '（預設）' : ''}${unverified.has(m) ? '（未驗證）' : ''}`;
+    el.cliModel.appendChild(o);
+  }
+  const custom = document.createElement('option');
+  custom.value = CLI_CUSTOM_MODEL;
+  custom.textContent = '自訂…';
+  el.cliModel.appendChild(custom);
+  const isListed = !keepCustom && list.includes(model);
+  el.cliModel.value = isListed ? model : CLI_CUSTOM_MODEL;
+  el.cliModelCustom.value = isListed || keepCustom ? '' : model;
+  el.cliModelCustom.hidden = isListed;
+  shownModel = model;
+  renderModelTools(target, model, cliModelUi());
+}
+
+function pickApiModel(model) {
+  const previous = el.modelInput.value.trim();
+  el.modelInput.value = model;
+  updateResolvedUrlPreview();
+  markModelChips(el.modelChips, model);
+  syncCurrentProviderDraftFromInputs();
+  noteManualModel(draftApiConfig, model, previous, el.modelNotice, el.modelAuto);
+  shownModel = model;
+}
+
+/** API 模型快捷標籤 + 清單狀態 */
+function renderApiModels(providerId) {
+  const target = catalogTarget(draftApiConfig, providerId);
+  const current = el.modelInput.value.trim();
+  fillModelChips(el.modelChips, modelChoices(target, current, MAX_CHIPS), current, pickApiModel);
+  shownModel = current;
+  renderModelTools(target, current, apiModelUi());
+}
+
+/** 清單更新後重畫目前這一頁（保留欄位內容） */
+function renderModelSection() {
+  if (!draftApiConfig) return;
+  syncCurrentProviderDraftFromInputs();
+  const pid = draftApiConfig.activeProvider;
+  if (PROVIDER_PRESETS[pid]?.protocol === 'cli') {
+    renderCliModelOptions(renderedCliVendor, readCliModelInput(renderedCliVendor), { refresh: true });
+  } else {
+    renderApiModels(pid);
+  }
+}
+
+/** 「更新模型清單」：用畫面上（可能尚未儲存）的網址與金鑰重抓 */
+async function handleRefreshModels(button) {
+  if (!draftApiConfig) return;
+  syncCurrentProviderDraftFromInputs();
+  const target = catalogTarget(draftApiConfig);
+  button.disabled = true;
+  button.textContent = '更新中…';
+  try {
+    await refreshCatalog(target, { force: true });
+    await reloadCatalog();
+  } catch (err) {
+    console.warn('model list refresh failed', err);
+  } finally {
+    button.disabled = false;
+    button.textContent = '更新模型清單';
+  }
+  if (!el.settingsModal.hidden) renderModelSection();
+}
+
+/** 手動打字改模型、勾選框、更新按鈕 */
+function bindModelCatalogEvents() {
+  el.modelRefresh.addEventListener('click', () => void handleRefreshModels(el.modelRefresh));
+  el.cliModelRefresh.addEventListener('click', () => void handleRefreshModels(el.cliModelRefresh));
+  for (const [box, notice] of [[el.modelAuto, el.modelNotice], [el.cliModelAuto, el.cliModelNotice]]) {
+    box.addEventListener('change', () => {
+      if (!draftApiConfig) return;
+      syncCurrentProviderDraftFromInputs();
+      setAutoLatest(draftApiConfig, catalogTarget(draftApiConfig), box.checked);
+      notice.hidden = true;
+    });
+  }
+  el.modelInput.addEventListener('change', () => {
+    const previous = shownModel;
+    syncCurrentProviderDraftFromInputs();
+    shownModel = el.modelInput.value.trim();
+    markModelChips(el.modelChips, shownModel);
+    noteManualModel(draftApiConfig, shownModel, previous, el.modelNotice, el.modelAuto);
+  });
+  const onCliPick = () => {
+    // 剛切到「自訂…」還沒打字：先不判斷
+    if (el.cliModel.value === CLI_CUSTOM_MODEL && !el.cliModelCustom.value.trim()) return;
+    const previous = shownModel;
+    syncCurrentProviderDraftFromInputs();
+    shownModel = readCliModelInput(renderedCliVendor);
+    noteManualModel(draftApiConfig, shownModel, previous, el.cliModelNotice, el.cliModelAuto);
+  };
+  el.cliModel.addEventListener('change', onCliPick);
+  el.cliModelCustom.addEventListener('change', onCliPick);
+  el.obModelInput.addEventListener('change', () => {
+    if (!obDraft) return;
+    const previous = obShownModel;
+    syncOnboardingApiDraft();
+    obShownModel = el.obModelInput.value.trim();
+    markModelChips(el.obModelChips, obShownModel);
+    noteManualModel(obDraft.api, obShownModel, previous, el.obModelNotice, null);
+  });
 }
 
 function syncCurrentProviderDraftFromInputs() {
   if (!draftApiConfig) return;
   const pid = draftApiConfig.activeProvider;
-  draftApiConfig.profiles[pid] = {
-    protocol: el.protocolSelect.value,
-    baseUrl: el.baseUrlInput.value.trim(),
-    apiKey: el.apiKeyInput.value.trim(),
-    model: el.modelInput.value.trim(),
-  };
+  if (PROVIDER_PRESETS[pid]?.protocol === 'cli') {
+    // 每個廠商各自記住模型與強度；全域 reasoningEffort（API 模式用）不動
+    const prev = draftApiConfig.profiles.cli || {};
+    const rendered = resolveCliVendorId(renderedCliVendor);
+    const models = { ...(prev.models || {}) };
+    const efforts = { ...(prev.efforts || {}) };
+    models[rendered] = readCliModelInput(rendered);
+    efforts[rendered] = clampCliEffort(rendered, el.effortSelect.value);
+    const vendor = resolveCliVendorId(el.cliVendor.value);
+    draftApiConfig.profiles.cli = {
+      protocol: 'cli',
+      baseUrl: '',
+      apiKey: '',
+      cliVendor: vendor,
+      models,
+      efforts,
+      model: cliModelOf({ models }, vendor),
+      bypassLocalProxy: el.cliBypass.checked,
+      ...(prev.autoLatest !== undefined && { autoLatest: prev.autoLatest }),
+    };
+  } else {
+    const autoLatest = draftApiConfig.profiles[pid]?.autoLatest;
+    draftApiConfig.profiles[pid] = {
+      ...(autoLatest !== undefined && { autoLatest }),
+      protocol: el.protocolSelect.value,
+      baseUrl: el.baseUrlInput.value.trim(),
+      apiKey: el.apiKeyInput.value.trim(),
+      model: el.modelInput.value.trim(),
+    };
+    draftApiConfig.reasoningEffort = el.effortSelect.value || 'high';
+  }
   draftApiConfig.temperature = parseFloat(el.tempSlider.value) || 0.2;
+}
+
+/** 切換連線方式：「API 金鑰」回到最近用的供應商；「訂閱登入」＝ activeProvider 'cli' */
+function setMode(mode) {
+  if (!draftApiConfig) return;
+  syncCurrentProviderDraftFromInputs();
+  renderSettingsModalProvider(mode === 'cli' ? 'cli' : draftLastApiProvider);
+}
+
+function renderCliPanel(prof) {
+  const vendorId = resolveCliVendorId(prof.cliVendor);
+  const v = CLI_VENDORS[vendorId];
+  renderedCliVendor = vendorId;
+  el.cliVendor.value = vendorId;
+
+  // 模型：抓到的清單＋內建清單 + 「自訂…」
+  renderCliModelOptions(vendorId, cliModelOf(prof, vendorId));
+
+  fillEffortOptions(vendorId, cliEffortOf(prof, vendorId, draftApiConfig.reasoningEffort));
+
+  el.cliWarning.textContent = (v.tosWarn ? '⚠ ' : 'ℹ ') + v.tos;
+  el.cliWarning.classList.toggle('cp-warn', !!v.tosWarn);
+  el.cliWarning.hidden = false;
+  el.cliExtId.textContent = (typeof chrome !== 'undefined' && chrome.runtime?.id) || '';
+  el.cliInstall.value = cliInstallCommand();
+  el.cliLoginSteps.textContent = v.loginSteps;
+  // 直連 Anthropic（略過本機代理）只對 Claude 有意義
+  el.cliBypass.checked = prof.bypassLocalProxy !== false;
+  el.cliBypass.closest('label').hidden = vendorId !== 'claude';
+  renderCliStatus(vendorId);
+  renderCliUpdate(vendorId);
+  // 目前登入的帳號：只有 Claude 顯示；設定視窗開啟 / 切到訂閱登入 / 換成 Claude 時重讀一次
+  el.cliAccountRow.hidden = vendorId !== 'claude';
+  if (vendorId === 'claude') void loadCliAccount();
+  else cliAccountSeq += 1; // 作廢還在路上的回覆
 }
 
 function renderSettingsModalProvider(providerId) {
@@ -674,11 +1487,31 @@ function renderSettingsModalProvider(providerId) {
     apiKey: '',
     model: preset.defaultModel,
   };
+  const isCli = preset.protocol === 'cli';
+  if (!isCli) draftLastApiProvider = providerId;
 
+  el.modeToggle.querySelectorAll('[data-mode]').forEach((btn) => {
+    btn.classList.toggle('active', (btn.dataset.mode === 'cli') === isCli);
+  });
   el.providerTabs.querySelectorAll('.cp-provider-tab').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.provider === providerId);
   });
 
+  // 訂閱登入模式：不顯示協議／網址／金鑰／API 供應商列／API 模型欄
+  el.apiTabsGroup.hidden = isCli;
+  el.protoGroup.hidden = isCli;
+  el.urlGroup.hidden = isCli;
+  el.keyGroup.hidden = isCli;
+  el.modelGroup.hidden = isCli;
+  el.cliGroup.hidden = !isCli;
+
+  if (isCli) {
+    renderCliPanel(prof);
+    el.testResult.hidden = true;
+    return;
+  }
+
+  fillEffortOptions(null, draftApiConfig.reasoningEffort);
   el.providerHint.textContent = preset.hint;
   el.protocolSelect.value = prof.protocol || preset.protocol;
   el.baseUrlInput.value = prof.baseUrl || preset.defaultBaseUrl;
@@ -687,22 +1520,8 @@ function renderSettingsModalProvider(providerId) {
   el.apiKeyInput.placeholder = preset.placeholderKey;
   el.modelInput.value = prof.model || preset.defaultModel;
 
-  // 渲染推薦模型快捷標籤
-  el.modelChips.innerHTML = '';
-  for (const m of preset.suggestedModels || []) {
-    const chip = document.createElement('button');
-    chip.type = 'button';
-    chip.className = `cp-model-chip${m === el.modelInput.value.trim() ? ' active' : ''}`;
-    chip.textContent = m;
-    chip.addEventListener('click', () => {
-      el.modelInput.value = m;
-      updateResolvedUrlPreview();
-      el.modelChips.querySelectorAll('.cp-model-chip').forEach((c) => {
-        c.classList.toggle('active', c.textContent === m);
-      });
-    });
-    el.modelChips.appendChild(chip);
-  }
+  // 渲染推薦模型快捷標籤與清單狀態
+  renderApiModels(providerId);
 
   el.testResult.hidden = true;
   updateResolvedUrlPreview();
@@ -777,6 +1596,70 @@ function renderPersonalSettingsDraft() {
   });
 }
 
+// ── 應用程式更新檢查（來源：update-check.js 的 UPDATE_REPO） ─────────────
+let updateInfo = null; // 最近一次成功的檢查結果
+let updateChecking = false;
+
+/** 依 updateInfo 更新齒輪小圓點與設定視窗內的提示；feedback 為手動檢查的回饋 {kind:'ok'|'error', text} */
+function renderUpdateNotice(feedback = null) {
+  const hasUpdate = !!(updateInfo && updateInfo.ok && updateInfo.hasUpdate);
+  el.openSettingsBtn?.classList.toggle('has-update', hasUpdate);
+  const box = el.updateNotice;
+  if (!box) return;
+  box.classList.remove('is-new', 'is-error');
+  el.updateNoticeLink.hidden = true;
+  el.updateNoticeHint.hidden = true;
+  if (hasUpdate) {
+    const href = String(updateInfo.downloadUrl || updateInfo.url || '');
+    el.updateNoticeText.textContent = `有新版本 v${updateInfo.latest}`;
+    box.classList.add('is-new');
+    if (href.startsWith('https://github.com/')) {
+      el.updateNoticeLink.href = href;
+      el.updateNoticeLink.hidden = false;
+    }
+    el.updateNoticeHint.hidden = false;
+    box.hidden = false;
+  } else if (feedback) {
+    el.updateNoticeText.textContent = feedback.text;
+    if (feedback.kind === 'error') box.classList.add('is-error');
+    box.hidden = false;
+  } else {
+    box.hidden = true;
+  }
+}
+
+/** manual=true：按鈕觸發，略過 24 小時快取並顯示結果；manual=false：開啟側邊欄時自動檢查，失敗靜默 */
+async function runUpdateCheck(manual) {
+  if (updateChecking) return;
+  const current = chrome.runtime.getManifest?.()?.version || '';
+  if (!current) {
+    if (manual) renderUpdateNotice({ kind: 'error', text: '檢查更新失敗：無法取得目前版本' });
+    return;
+  }
+  updateChecking = true;
+  if (manual && el.checkUpdateBtn) {
+    el.checkUpdateBtn.disabled = true;
+    el.checkUpdateBtn.textContent = '檢查中…';
+  }
+  try {
+    const r = await getUpdateStatus({ currentVersion: current, storage: chrome.storage.local, force: manual });
+    if (r.ok) {
+      updateInfo = r;
+      renderUpdateNotice(manual ? { kind: 'ok', text: `已是最新版（v${r.current}）` } : null);
+    } else if (manual) {
+      renderUpdateNotice({ kind: 'error', text: `檢查更新失敗：${r.error || '未知錯誤'}` });
+    }
+  } catch (err) {
+    if (manual) renderUpdateNotice({ kind: 'error', text: '檢查更新失敗' });
+  } finally {
+    updateChecking = false;
+    if (el.checkUpdateBtn) {
+      el.checkUpdateBtn.disabled = false;
+      el.checkUpdateBtn.textContent = '檢查更新';
+    }
+  }
+}
+
 function openSettingsModal(initialTab = 'api') {
   draftApiConfig = JSON.parse(JSON.stringify(apiConfig));
   draftPersonal = {
@@ -788,13 +1671,19 @@ function openSettingsModal(initialTab = 'api') {
   };
   el.prefConfirm.checked = prefs.confirmDestructive;
   el.prefVerifyPine.checked = prefs.autoVerifyPine;
+  el.prefPineLoop.checked = prefs.pineLoopBack !== false;
+  el.prefPineAutoSave.checked = prefs.pineAutoSave === true;
   el.tempSlider.value = String(draftApiConfig.temperature ?? 0.2);
   el.tempVal.textContent = Number(draftApiConfig.temperature ?? 0.2).toFixed(1);
+  for (const k of Object.keys(cliStatusByVendor)) delete cliStatusByVendor[k];
+  for (const k of Object.keys(cliUpdateByVendor)) delete cliUpdateByVendor[k];
+  draftLastApiProvider = draftApiConfig.activeProvider !== 'cli' ? draftApiConfig.activeProvider : 'custom';
   el.apiKeyInput.type = 'password';
   el.toggleKeyVis.textContent = '顯示';
   renderSettingsModalProvider(draftApiConfig.activeProvider);
   renderPersonalSettingsDraft();
   switchSettingsTab(typeof initialTab === 'string' ? initialTab : 'api');
+  renderUpdateNotice(); // 清掉上次的手動檢查回饋；有新版本時維持提示
   el.settingsModal.hidden = false;
 }
 
@@ -803,34 +1692,65 @@ function closeSettingsModal() {
   applyFontSizesToDom(prefs.chatFontSize, prefs.uiFontSize);
   applyAccentColorToDom(prefs.accentColor);
   draftPersonal = null;
+  // 更新進行中就關閉設定視窗：取消（helper 會停止更新行程）
+  try { cliUpdateAbort?.abort(); } catch (_) {}
   el.settingsModal.hidden = true;
+  syncModels(); // 存檔可能換了供應商；開著設定時延後的切換也在這裡套用
 }
 
 async function handleTestApi() {
   syncCurrentProviderDraftFromInputs();
   const ep = getActiveEndpoint(draftApiConfig);
-  if (!ep.baseUrl || !ep.model) {
+  if (ep.protocol !== 'cli' && (!ep.baseUrl || !ep.model)) {
     el.testResult.hidden = false;
     el.testResult.className = 'cp-test-result err';
     el.testResult.textContent = '請先填寫 API 地址與模型名稱。';
     return;
   }
 
+  const isCliTest = ep.protocol === 'cli';
   el.testApiBtn.disabled = true;
   el.testApiBtn.textContent = '連線測試中…';
   el.testResult.hidden = true;
+  if (isCliTest) setCliStatus(ep.cliVendor, 'checking', '檢查中…');
 
-  const res = await testEndpointConnection(ep);
-  el.testApiBtn.disabled = false;
-  el.testApiBtn.textContent = '⚡ 測試連線';
+  let res;
+  try {
+    res = await testEndpointConnection(ep);
+  } catch (err) {
+    res = { ok: false, code: err?.code || '', error: err?.message || String(err), detail: err?.detail || '' };
+  } finally {
+    // 無論成功、失敗或例外，按鈕一定恢復可按
+    el.testApiBtn.disabled = false;
+    el.testApiBtn.textContent = '⚡ 測試連線';
+  }
   el.testResult.hidden = false;
+  el.testResult.textContent = '';
 
   if (res.ok) {
     el.testResult.className = 'cp-test-result ok';
-    el.testResult.textContent = `✓ 連線成功（耗時 ${res.latencyMs} ms）— 模型回應：「${res.reply}」`;
+    if (isCliTest) {
+      const label = CLI_VENDORS[ep.cliVendor]?.label || 'CLI';
+      el.testResult.textContent = `✓ ${label} ${res.cliVersion || ''}（${res.latencyMs} ms）`;
+      setCliStatus(ep.cliVendor, 'ok', `✓ 已連線${res.cliVersion ? ` ${res.cliVersion}` : ''}`);
+      patchCliUpdate(resolveCliVendorId(ep.cliVendor), { version: res.cliVersion || '', outdated: false, note: '', proxyNote: cliProxyNoteText(res.proxyBypassed) });
+    } else {
+      el.testResult.textContent = `✓ 連線成功（耗時 ${res.latencyMs} ms）— 模型回應：「${res.reply}」`;
+    }
   } else {
     el.testResult.className = 'cp-test-result err';
-    el.testResult.textContent = `✗ ${res.error}`;
+    const msg = isCliTest ? cliErrorText(res.code, ep.cliVendor, ep.model, res.error) : res.error;
+    el.testResult.textContent = `✗ ${msg}`;
+    if (isCliTest) {
+      if (res.detail) {
+        const small = document.createElement('small');
+        small.className = 'cp-test-detail';
+        small.textContent = String(res.detail).slice(0, 300);
+        el.testResult.appendChild(small);
+      }
+      setCliStatus(ep.cliVendor, 'err', '✗ 未連線', msg);
+      if (res.code === 'CLI_OUTDATED') applyCliVersionInfo(resolveCliVendorId(ep.cliVendor), { ...res, outdated: true });
+    }
   }
 }
 
@@ -841,6 +1761,8 @@ async function handleSaveApi() {
   prefs = await savePreferences({
     confirmDestructive: el.prefConfirm.checked,
     autoVerifyPine: el.prefVerifyPine.checked,
+    pineLoopBack: el.prefPineLoop.checked,
+    pineAutoSave: el.prefPineAutoSave.checked,
     chatFontSize: draftPersonal ? draftPersonal.chatFontSize : prefs.chatFontSize,
     uiFontSize: draftPersonal ? draftPersonal.uiFontSize : prefs.uiFontSize,
     accentColor: draftPersonal ? draftPersonal.accentColor : prefs.accentColor,
@@ -851,8 +1773,10 @@ async function handleSaveApi() {
   applyAccentColorToDom(prefs.accentColor);
   applyProfileToUi();
   updateHeaderApiStatus();
+  applyPineLoopPref();
   draftPersonal = null;
   el.settingsModal.hidden = true;
+  syncModels(); // 存檔可能換了供應商／金鑰／勾選
 }
 
 // ── 3b. 全新使用者 2 步驟引導精靈（先稱呼與字體 → 再設定 API）──
@@ -892,6 +1816,7 @@ function syncOnboardingApiDraft() {
     baseUrl: el.obBaseUrlInput.value.trim(),
     apiKey: el.obApiKeyInput.value.trim(),
     model: el.obModelInput.value.trim(),
+    ...(obDraft.api.profiles[pid]?.autoLatest !== undefined && { autoLatest: obDraft.api.profiles[pid].autoLatest }),
   };
 }
 
@@ -917,20 +1842,18 @@ function renderOnboardingProvider(providerId) {
   el.obApiKeyInput.placeholder = preset.placeholderKey;
   el.obModelInput.value = prof.model || preset.defaultModel;
 
-  el.obModelChips.innerHTML = '';
-  for (const m of preset.suggestedModels || []) {
-    const chip = document.createElement('button');
-    chip.type = 'button';
-    chip.className = `cp-model-chip${m === el.obModelInput.value.trim() ? ' active' : ''}`;
-    chip.textContent = m;
-    chip.addEventListener('click', () => {
-      el.obModelInput.value = m;
-      el.obModelChips.querySelectorAll('.cp-model-chip').forEach((c) => {
-        c.classList.toggle('active', c.textContent === m);
-      });
-    });
-    el.obModelChips.appendChild(chip);
-  }
+  // 晶片用快取的模型清單（沒有就是內建清單）
+  el.obModelNotice.hidden = true;
+  obShownModel = el.obModelInput.value.trim();
+  const target = catalogTarget(obDraft.api, providerId);
+  fillModelChips(el.obModelChips, modelChoices(target, obShownModel, MAX_CHIPS), obShownModel, (m) => {
+    const previous = el.obModelInput.value.trim();
+    el.obModelInput.value = m;
+    markModelChips(el.obModelChips, m);
+    syncOnboardingApiDraft();
+    noteManualModel(obDraft.api, m, previous, el.obModelNotice, null);
+    obShownModel = m;
+  });
   el.obTestResult.hidden = true;
 }
 
@@ -1067,6 +1990,7 @@ async function handleOnboardingFinish() {
   updateHeaderApiStatus();
   obDraft = null;
   el.obModal.hidden = true;
+  syncModels();
 }
 
 async function handleOnboardingSkip() {
@@ -1119,6 +2043,10 @@ function renderWelcomeAndMode() {
 
   el.captureBtn.hidden = isPine;
   el.transcriptBtn.hidden = !isPine;
+  // P5：Pine 模式一律顯示自動檢查迴圈開關；離開 Pine 模式就停止進行中的迴圈
+  if (el.pineLoopBar) el.pineLoopBar.hidden = !isPine;
+  void tunePanel?.setMode(activeMode);
+  if (!isPine && pineLoop) endPineLoop('mode-changed');
   if (!isPine && transcriptMode) {
     setTranscriptMode(false);
   }
@@ -1149,15 +2077,134 @@ function compressImageDataUrl(dataUrl, maxDim = 1280) {
       canvas.width = width;
       canvas.height = height;
       canvas.getContext('2d').drawImage(img, 0, 0, width, height);
-      resolve(canvas.toDataURL('image/jpeg', 0.84));
+      const out = canvas.toDataURL('image/jpeg', 0.84);
+      // 一律以 canvas 重新編碼為 JPEG；萬一輸出不是支援的格式就拒收，絕不原樣送出
+      if (isSupportedImageDataUrl(out)) resolve(out);
+      else {
+        showDrawToast('這張圖片無法轉成 JPEG，已略過', 'warn');
+        resolve(null);
+      }
     };
-    img.onerror = () => resolve(dataUrl);
+    // 瀏覽器無法解碼（例如 HEIC、TIFF）：拒收並提示，不把原始格式送給模型
+    img.onerror = () => {
+      showDrawToast('不支援這種圖片格式（例如 HEIC、TIFF），請先轉成 PNG 或 JPEG 再附加', 'warn');
+      resolve(null);
+    };
     img.src = dataUrl;
   });
 }
 
+/** 附加圖片（追加；超過上限只保留前面的並提示略過張數） */
+function addAttachedImages(dataUrls) {
+  const list = (Array.isArray(dataUrls) ? dataUrls : [dataUrls]).filter(Boolean);
+  if (list.length === 0) return;
+  const room = Math.max(0, MAX_IMAGES_PER_MESSAGE - attachedImages.length);
+  const accepted = list.slice(0, room);
+  const skipped = list.length - accepted.length;
+  if (accepted.length) attachedImages = [...attachedImages, ...accepted];
+  if (skipped > 0) {
+    showDrawToast(`最多 ${MAX_IMAGES_PER_MESSAGE} 張圖片，已略過 ${skipped} 張`, 'warn');
+  }
+  renderAttachmentBar();
+}
+
+/** 讀取多個圖片檔、壓縮後依序追加 */
+async function attachImageFiles(files) {
+  const imgs = Array.from(files || []).filter((f) => f?.type?.startsWith('image/'));
+  if (imgs.length === 0) return false;
+  const room = Math.max(0, MAX_IMAGES_PER_MESSAGE - attachedImages.length);
+  const take = imgs.slice(0, room);
+  const skippedFiles = imgs.length - take.length;
+  const urls = [];
+  for (const file of take) {
+    const raw = await new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => resolve(null);
+      reader.readAsDataURL(file);
+    });
+    if (raw) {
+      const url = await compressImageDataUrl(raw);
+      if (url) urls.push(url);
+    }
+  }
+  addAttachedImages(urls);
+  if (skippedFiles > 0) {
+    showDrawToast(`最多 ${MAX_IMAGES_PER_MESSAGE} 張圖片，已略過 ${skippedFiles} 張`, 'warn');
+  }
+  return true;
+}
+
+/** 單一文字檔讀取上限（位元組）；再大的檔案直接拒絕，避免整檔讀進記憶體 */
+const MAX_FILE_BYTES = 20 * 1024 * 1024;
+
+/** 讀取文字／JSON 檔、解碼後追加為檔案附件（不支援、二進位、超量都會用提示說明） */
+async function attachTextFiles(files) {
+  const list = Array.from(files || []);
+  if (list.length === 0) return false;
+  const made = [];
+  for (const file of list) {
+    const name = file?.name || '(未命名)';
+    if (!isTextAttachment(name, file?.type)) {
+      showDrawToast(`「${name}」不是支援的檔案類型，已略過`, 'warn');
+      continue;
+    }
+    if (file.size > MAX_FILE_BYTES) {
+      showDrawToast(`「${name}」超過 20 MB，已略過`, 'warn');
+      continue;
+    }
+    let bytes = null;
+    try {
+      bytes = new Uint8Array(await file.arrayBuffer());
+    } catch {
+      showDrawToast(`「${name}」讀取失敗，已略過`, 'warn');
+      continue;
+    }
+    const dec = decodeTextFile(bytes);
+    if (!dec.ok) {
+      showDrawToast(`「${name}」看起來是二進位檔或不是 UTF-8 文字，無法附加`, 'warn');
+      continue;
+    }
+    if (!dec.text.trim()) {
+      showDrawToast(`「${name}」是空檔案，已略過`, 'warn');
+      continue;
+    }
+    const att = makeAttachment(name, dec.text);
+    if (att.truncated) {
+      showDrawToast(`「${name}」內容過長，只保留前 ${MAX_FILE_CHARS.toLocaleString()} 字`, 'warn');
+    }
+    made.push(att);
+  }
+  if (made.length === 0) return true;
+  const { accepted, skipped } = fitFilesToLimits(attachedFiles, made);
+  if (accepted.length) attachedFiles = [...attachedFiles, ...accepted];
+  if (skipped.length > 0) {
+    showDrawToast(
+      `最多 ${MAX_FILES_PER_MESSAGE} 個檔案、合計 ${MAX_TOTAL_FILE_CHARS.toLocaleString()} 字，已略過：${skipped.map((f) => f.name).join('、')}`,
+      'warn'
+    );
+  }
+  renderAttachmentBar();
+  return true;
+}
+
+/** 檔案選擇／拖放／貼上的共同入口：圖片走原本的附圖流程，其餘交給文字檔流程 */
+async function attachFiles(files) {
+  const all = Array.from(files || []).filter(Boolean);
+  if (all.length === 0) return false;
+  const imgs = all.filter((f) => f.type?.startsWith('image/'));
+  const others = all.filter((f) => !f.type?.startsWith('image/'));
+  if (imgs.length) await attachImageFiles(imgs);
+  if (others.length) await attachTextFiles(others);
+  return true;
+}
+
+function formatFileChars(n) {
+  return `${Number(n || 0).toLocaleString()} 字`;
+}
+
 function renderAttachmentBar() {
-  if (!attachedImage && !attachedText) {
+  if (attachedImages.length === 0 && !attachedText && attachedFiles.length === 0) {
     el.attachmentBar.hidden = true;
     el.attachmentBar.innerHTML = '';
     updateSendButtonState();
@@ -1167,23 +2214,45 @@ function renderAttachmentBar() {
   el.attachmentBar.hidden = false;
   el.attachmentBar.innerHTML = '';
 
-  if (attachedImage) {
-    const thumb = document.createElement('img');
-    thumb.src = attachedImage;
-    thumb.className = 'cp-attach-thumb';
-    thumb.alt = '附加圖片預覽';
+  if (attachedImages.length > 0) {
+    const grid = document.createElement('div');
+    grid.className = 'cp-attach-grid';
+    attachedImages.forEach((url, i) => {
+      const item = document.createElement('div');
+      item.className = 'cp-attach-item';
+      const thumb = document.createElement('img');
+      thumb.src = url;
+      thumb.className = 'cp-attach-thumb';
+      thumb.alt = `附加圖片 ${i + 1}`;
+      const rm = document.createElement('button');
+      rm.type = 'button';
+      rm.className = 'cp-attach-rm';
+      rm.textContent = '✕';
+      rm.title = `移除第 ${i + 1} 張`;
+      rm.setAttribute('aria-label', `移除第 ${i + 1} 張圖片`);
+      rm.addEventListener('click', () => {
+        attachedImages = attachedImages.filter((_, k) => k !== i);
+        renderAttachmentBar();
+      });
+      item.append(thumb, rm);
+      grid.append(item);
+    });
     const info = document.createElement('span');
-    info.className = 'cp-attach-info';
-    info.textContent = '已附加圖表畫面（將連同問題傳送給視覺模型）';
-    const rmBtn = document.createElement('button');
-    rmBtn.type = 'button';
-    rmBtn.className = 'cp-icon-btn';
-    rmBtn.textContent = '✕';
-    rmBtn.addEventListener('click', () => {
-      attachedImage = null;
+    info.className = 'cp-attach-info cp-attach-count';
+    info.textContent = `${attachedImages.length}/${MAX_IMAGES_PER_MESSAGE}`;
+    info.title = '已附加圖表畫面（將連同問題傳送給視覺模型）';
+    const clearBtn = document.createElement('button');
+    clearBtn.type = 'button';
+    clearBtn.className = 'cp-icon-btn';
+    clearBtn.textContent = '✕';
+    clearBtn.title = attachedFiles.length ? '移除全部圖片與檔案' : '移除全部圖片';
+    clearBtn.setAttribute('aria-label', clearBtn.title);
+    clearBtn.addEventListener('click', () => {
+      attachedImages = [];
+      attachedFiles = [];
       renderAttachmentBar();
     });
-    el.attachmentBar.append(thumb, info, rmBtn);
+    el.attachmentBar.append(grid, info, clearBtn);
   } else if (attachedText) {
     const info = document.createElement('span');
     info.className = 'cp-attach-info';
@@ -1197,6 +2266,51 @@ function renderAttachmentBar() {
       renderAttachmentBar();
     });
     el.attachmentBar.append(info, rmBtn);
+  }
+
+  if (attachedFiles.length > 0) {
+    const chips = document.createElement('div');
+    chips.className = 'cp-attach-files';
+    attachedFiles.forEach((f, i) => {
+      const chip = document.createElement('span');
+      chip.className = 'cp-attach-file';
+      chip.title = f.truncated
+        ? `${f.name}（${formatFileChars(f.chars)}，內容過長已截斷）`
+        : `${f.name}（${formatFileChars(f.chars)}）`;
+      const nm = document.createElement('span');
+      nm.className = 'cp-attach-file-name';
+      nm.textContent = `📄 ${f.name}`;
+      const sz = document.createElement('span');
+      sz.className = 'cp-attach-file-size';
+      sz.textContent = f.truncated ? `${formatFileChars(f.chars)}・已截斷` : formatFileChars(f.chars);
+      const rm = document.createElement('button');
+      rm.type = 'button';
+      rm.className = 'cp-attach-file-rm';
+      rm.textContent = '✕';
+      rm.title = `移除 ${f.name}`;
+      rm.setAttribute('aria-label', `移除檔案 ${f.name}`);
+      rm.addEventListener('click', () => {
+        attachedFiles = attachedFiles.filter((_, k) => k !== i);
+        renderAttachmentBar();
+      });
+      chip.append(nm, sz, rm);
+      chips.append(chip);
+    });
+    el.attachmentBar.append(chips);
+    if (attachedImages.length === 0) {
+      // 只有檔案時沒有圖片區的「全部移除」鈕，這裡補一顆
+      const clearAll = document.createElement('button');
+      clearAll.type = 'button';
+      clearAll.className = 'cp-icon-btn';
+      clearAll.textContent = '✕';
+      clearAll.title = '移除全部檔案';
+      clearAll.setAttribute('aria-label', '移除全部檔案');
+      clearAll.addEventListener('click', () => {
+        attachedFiles = [];
+        renderAttachmentBar();
+      });
+      el.attachmentBar.append(clearAll);
+    }
   }
   updateSendButtonState();
 }
@@ -1243,23 +2357,38 @@ function renderMessages() {
           <div class="cp-msg-acts">
             ${hasText ? `<button type="button" class="cp-msg-act-btn" data-save-msg-tpl="${m.id}" title="存成常用範本" aria-label="存成常用範本">${ICON_MSG_SAVE}</button>` : ''}
             ${hasText ? `<button type="button" class="cp-msg-act-btn" data-copy-msg="${m.id}" title="複製訊息" aria-label="複製訊息">${ICON_MSG_COPY}</button>` : ''}
-            <button type="button" class="cp-msg-act-btn" data-regen-msg="${m.id}" ${isGenerating ? 'disabled' : ''} title="重新生成回覆" aria-label="重新生成回覆">${ICON_MSG_REGEN}</button>
+            ${m.injectState ? '' : `<button type="button" class="cp-msg-act-btn" data-regen-msg="${m.id}" ${isGenerating ? 'disabled' : ''} title="重新生成回覆" aria-label="重新生成回覆">${ICON_MSG_REGEN}</button>`}
           </div>
         `;
         return `
-          <article class="cp-msg" data-id="${m.id}">
+          <article class="cp-msg${m.injectState === 'pending' ? ' cp-msg-pending' : ''}" data-id="${m.id}">
             <div class="cp-msg-head">
               ${buildUserAvatarHtml(prefs.userAvatar, prefs.userName)}
               <span class="cp-msg-who">${escapeHtml(getUserDisplayName(prefs.userName))}</span>
               ${userActsHtml}
             </div>
-            ${m.image ? `<img src="${m.image}" class="cp-msg-img" alt="附圖" />` : ''}
+            ${(() => {
+              const imgs = msgImages(m);
+              if (imgs.length === 0) return '';
+              return `<div class="cp-msg-imgs">${imgs.map((u, n) => `<img src="${u}" class="cp-msg-img" alt="附圖 ${n + 1}" />`).join('')}</div>`;
+            })()}
             ${
               m.pasted
                 ? `<div class="cp-pasted-badge"><span>${escapeHtml(m.pasted.label)}</span><span>${m.pasted.chars.toLocaleString()} 字</span></div>`
                 : ''
             }
+            ${
+              Array.isArray(m.files) && m.files.length
+                ? `<div class="cp-file-badges">${m.files
+                    .map(
+                      (f) =>
+                        `<div class="cp-pasted-badge cp-file-badge"><span>📄 ${escapeHtml(f.name)}</span><span>${Number(f.chars || 0).toLocaleString()} 字${f.truncated ? ' · 已截斷' : ''}</span></div>`
+                    )
+                    .join('')}</div>`
+                : ''
+            }
             ${m.text ? `<div class="cp-msg-user-bubble">${escapeHtml(m.text)}</div>` : ''}
+            ${m.injectState ? injectBarHtml(m) : ''}
           </article>
         `;
       }
@@ -1284,6 +2413,7 @@ function renderMessages() {
                  ? tools[tools.length - 1].label
                  : m.phase || '思考生成中…'
              )}</span>
+             ${m.startedAt ? `<span class="cp-live-elapsed" data-started="${m.startedAt}">${escapeHtml(formatElapsed(Date.now() - m.startedAt))}</span>` : ''}
            </div>`
         : '';
 
@@ -1315,7 +2445,7 @@ function renderMessages() {
                                        }</span>
                                        <span>${escapeHtml(t.label)}${
                                          t.detail ? ` <small style="opacity:0.75">(${escapeHtml(t.detail)})</small>` : ''
-                                       }</span>
+                                       }${t.note ? `<div class="cp-tool-note">${escapeHtml(t.note)}</div>` : ''}</span>
                                      </div>`
                                    )
                                    .join('')}
@@ -1329,14 +2459,21 @@ function renderMessages() {
           : '';
 
       const bodyHtml = m.failed
-        ? `<div class="cp-msg-error">${escapeHtml(m.text || '請求失敗')}</div>`
+        ? `<div class="cp-msg-error">${escapeHtml(m.text || '請求失敗')}${
+            m.errDetail ? `<small class="cp-test-detail">${escapeHtml(m.errDetail)}</small>` : ''
+          }${
+            m.settingsHint ? `<div><button type="button" class="cp-link-btn" data-open-settings="1">開啟設定</button></div>` : ''
+          }</div>`
         : m.text
-          ? `<div class="cp-ai-body">${renderMarkdown(m.text)}</div>`
+          ? `<div class="cp-ai-body">${renderMarkdown(m.text)}</div>${
+              m.settingsHint ? `<div><button type="button" class="cp-link-btn" data-open-settings="1">開啟設定</button></div>` : ''
+            }`
           : '';
 
       const aiCopyHtml = !m.streaming && m.text && m.text.trim()
         ? `<div class="cp-msg-acts">
              <button type="button" class="cp-msg-act-btn" data-copy-msg="${m.id}" title="複製整則回覆" aria-label="複製整則回覆">${ICON_MSG_COPY}</button>
+             ${m.failed ? '' : `<button type="button" class="cp-msg-act-btn" data-export-analysis="${m.id}" title="匯出分析（截圖、Pine 程式碼、繪圖規格、AI 文字）" aria-label="匯出分析">${ICON_MSG_EXPORT}</button>`}
            </div>`
         : '';
 
@@ -1345,6 +2482,7 @@ function renderMessages() {
           <div class="cp-msg-head">
             <img src="icons/logo.png" class="cp-msg-avatar" width="20" height="20" alt="" />
             <span class="cp-msg-who">ChartPilot</span>
+            ${m.via ? `<span class="cp-msg-via">${escapeHtml(m.via)}</span>` : ''}
             ${aiCopyHtml}
           </div>
           ${liveBar}
@@ -1354,6 +2492,27 @@ function renderMessages() {
       `;
     })
     .join('');
+}
+
+/** AI 訊息上的小標籤：廠商 · 模型 · 強度 */
+function endpointViaText(ep) {
+  if (!ep) return '';
+  const eff = EFFORT_SHORT[ep.reasoningEffort] || '';
+  if (ep.protocol === 'cli') {
+    return [CLI_VENDORS[ep.cliVendor]?.label || 'CLI', ep.model, eff].filter(Boolean).join(' · ');
+  }
+  return [ep.providerName, ep.model, eff].filter(Boolean).join(' · ');
+}
+
+/** 繪圖工具結果的 refine 欄位 → 一行 zh-TW 說明；沒有就回傳空字串（欄位名稱依後端約定，缺少時不顯示） */
+function refineNoteText(r) {
+  if (!r || typeof r !== 'object') return '';
+  if (typeof r.note === 'string' && r.note.trim()) return `ℹ ${r.note.trim().slice(0, 120)}`;
+  const parts = [];
+  if (r.refined) parts.push('大時框繪圖已重新校正錨點');
+  const hidden = Number(r.hidden ?? r.hiddenCount ?? (r.visibility === 'hidden' ? 1 : 0));
+  if (hidden > 0) parts.push(`${hidden} 個繪圖在此時框過小已隱藏`);
+  return parts.length ? `ℹ ${parts.join('；')}` : '';
 }
 
 function askUserDestructiveConfirm(label, params) {
@@ -1382,13 +2541,16 @@ function askUserDestructiveConfirm(label, params) {
 // ── 7. 發送對話與執行多輪 Agent ──────────────────────────────
 function updateSendButtonState() {
   const hasContent =
-    el.promptInput.value.trim().length > 0 || !!attachedImage || !!attachedText;
-  el.sendIcon.toggleAttribute('hidden', isGenerating);
-  el.stopIcon.toggleAttribute('hidden', !isGenerating);
-  el.sendBtn.classList.toggle('stopping', isGenerating);
-  el.sendBtn.disabled = !isGenerating && !hasContent;
-  el.sendBtn.title = isGenerating ? '停止生成' : '送出訊息 (Enter)';
-  el.sendBtn.setAttribute('aria-label', isGenerating ? '停止生成' : '送出');
+    el.promptInput.value.trim().length > 0 ||
+    attachedImages.length > 0 ||
+    attachedFiles.length > 0 ||
+    !!attachedText;
+  // 執行中送出鈕照常可用（訊息排入插入佇列）；停止改由獨立的停止鈕負責
+  el.sendBtn.disabled = !hasContent;
+  el.sendBtn.title = isGenerating ? '補充指令（會在下一個工具步驟插入，或於本輪結束後送出）(Enter)' : '送出訊息 (Enter)';
+  el.sendBtn.setAttribute('aria-label', isGenerating ? '補充指令' : '送出');
+  // Pine 自動檢查迴圈的檢查階段（不在回合內）也顯示停止鍵
+  if (el.stopBtn) el.stopBtn.hidden = !(isGenerating || pineLoopBusy);
   if (el.pinnedBar) {
     for (const chip of el.pinnedBar.querySelectorAll('.cp-pinned-chip')) {
       chip.disabled = isGenerating;
@@ -1409,26 +2571,145 @@ function autoResizePrompt() {
 }
 
 async function persistCurrentSession() {
-  const finishedMsgs = uiMessages.filter((m) => !m.streaming);
+  // 等待插入的補充指令尚未送出，不存檔
+  const finishedMsgs = uiMessages.filter((m) => !m.streaming && m.injectState !== 'pending');
   if (finishedMsgs.length === 0) return;
   if (chartState.symbol) {
     sessionLastSymbol = chartState.symbol;
   }
   const firstUser = finishedMsgs.find((m) => m.role === 'user');
   const title = (firstUser?.text || '圖表對話').slice(0, 48);
-  await upsertSession({
-    id: sessionId,
-    title,
-    mode: activeMode,
-    lastSymbol: sessionLastSymbol || '',
-    updatedAt: Date.now(),
-    uiMessages: finishedMsgs.map((m) => ({ ...m, streaming: false })),
-    llmHistory: llmHistory.slice(-24),
+  try {
+    await upsertSession({
+      id: sessionId,
+      title,
+      mode: activeMode,
+      lastSymbol: sessionLastSymbol || '',
+      updatedAt: Date.now(),
+      uiMessages: finishedMsgs.map((m) => ({ ...m, streaming: false })),
+      llmHistory: llmHistory.slice(-24),
+    });
+  } catch (err) {
+    // 儲存空間不足等錯誤不可中斷對話：改以提示告知
+    showDrawToast(`對話紀錄儲存失敗：${err?.message || String(err)}`, 'warn');
+  }
+}
+
+// ── 執行中補充指令（插入佇列）──────────────────────────────
+/** 補充指令訊息下方的狀態列；已送給 CLI 的不能收回，所以沒有 ✕ */
+function injectBarHtml(m) {
+  if (m.injectState !== 'pending') {
+    return '<div class="cp-msg-inject-bar"><span class="cp-inject-chip injected">已插入</span></div>';
+  }
+  const sent = injectQueue.list().some((it) => it.id === m.injectId && it.sent);
+  const remove = sent
+    ? ''
+    : `<button type="button" class="cp-inject-rm" data-inject-rm="${escapeHtml(m.injectId)}" title="移除這則補充指令" aria-label="移除這則補充指令">✕</button>`;
+  const label = injectChipLabel({ sent, deferred: liveInject?.deferred });
+  return `<div class="cp-msg-inject-bar"><span class="cp-inject-chip pending">${label}</span>${remove}</div>`;
+}
+
+/** 執行中按送出：把輸入框內容排入插入佇列，立刻顯示為使用者訊息；CLI 回合會立刻送出 */
+function queueInjectFromComposer() {
+  if (!isGenerating) return;
+  if (attachedText) {
+    showComposerAlert('執行中補充指令不支援貼上的長文內容，請等本輪結束後再送出。');
+    return;
+  }
+  if (attachedFiles.length > 0) {
+    showComposerAlert('執行中補充指令不支援附加檔案，請等本輪結束後再送出（檔案會保留在附件列）。');
+    return;
+  }
+  const typed = el.promptInput.value.trim();
+  const imgs = attachedImages.slice(0, MAX_IMAGES_PER_MESSAGE);
+  if (!typed && imgs.length === 0) return;
+  if (totalImageBase64Bytes(imgs) > MAX_TOTAL_IMAGE_BYTES) {
+    showDrawToast('圖片總大小超過 40 MB，請減少張數後再送出', 'warn');
+    return;
+  }
+  const item = injectQueue.push({ text: typed, images: imgs });
+  if (!item) return;
+  showComposerAlert('');
+  el.promptInput.value = '';
+  attachedImages = [];
+  renderAttachmentBar();
+  autoResizePrompt();
+  uiMessages.push({
+    id: createId(),
+    role: 'user',
+    text: typed || '請分析附加內容',
+    images: imgs.length ? imgs : undefined,
+    injectId: item.id,
+    injectState: 'pending',
   });
+  liveInject?.flush();
+  renderMessages();
+  scrollToBottom(true);
+}
+
+/** 移除一則尚未插入的補充指令（✕） */
+function removePendingInject(itemId) {
+  if (!injectQueue.remove(itemId)) return;
+  uiMessages = uiMessages.filter((m) => !(m.injectId === itemId && m.injectState === 'pending'));
+  renderMessages();
+}
+
+/** AI 已讀到（工具邊界插入或 CLI 確認）：狀態改為「已插入」，並把訊息移到本輪 AI 回覆之前（存檔順序：提問 → 補充 → 回覆） */
+function markInjectedBubbles(items, aiMsg) {
+  for (const it of items) {
+    const idx = uiMessages.findIndex((m) => m.injectId === it.id);
+    if (idx < 0) continue;
+    const [bubble] = uiMessages.splice(idx, 1);
+    bubble.injectState = 'injected';
+    const aiIdx = uiMessages.indexOf(aiMsg);
+    if (aiIdx >= 0) uiMessages.splice(aiIdx, 0, bubble);
+    else uiMessages.push(bubble);
+  }
+}
+
+/** 從畫面移除指定（尚未送出的）補充指令訊息 */
+function dropPendingBubbles(items) {
+  const ids = new Set(items.map((it) => it.id));
+  uiMessages = uiMessages.filter((m) => !(m.injectState === 'pending' && ids.has(m.injectId)));
+}
+
+/** 把補充指令退回輸入框與附圖列（停止、錯誤、開新對話等情況），不自動送出 */
+function restoreInjectItemsToComposer(items, notice = '尚未插入的補充指令已退回輸入框') {
+  if (!items?.length) return;
+  dropPendingBubbles(items);
+  const { text, images } = combineItems(items);
+  const current = el.promptInput.value.trim();
+  el.promptInput.value = [text, current].filter(Boolean).join('\n\n');
+  const merged = [...images, ...attachedImages];
+  if (merged.length > MAX_IMAGES_PER_MESSAGE) {
+    showDrawToast(`最多 ${MAX_IMAGES_PER_MESSAGE} 張圖片，已略過 ${merged.length - MAX_IMAGES_PER_MESSAGE} 張`, 'warn');
+  }
+  attachedImages = merged.slice(0, MAX_IMAGES_PER_MESSAGE);
+  renderAttachmentBar();
+  autoResizePrompt();
+  renderMessages();
+  if (notice) showDrawToast(notice, 'warn');
+}
+
+/** 清空插入佇列並退回輸入框（重新生成、開新對話、切換對話時使用，避免之後「幽靈送出」） */
+function restorePendingInjects() {
+  restoreInjectItemsToComposer(injectQueue.takeRest());
+}
+
+/** 圖表正被市場監控或自動調參使用時的提示；可以用就回傳 '' */
+function chartHeldNotice() {
+  if (monitor?.isBusy()) return '市場監控正在更新圖表，請等它完成（約數十秒）再試，或先到「市場監控」停止。';
+  if (isTuneRunning()) return '自動調參正在使用圖表，請等它完成，或先按「停止」。';
+  return '';
 }
 
 async function sendUserMessage(overrideText = null, options = {}) {
   if (isGenerating) return;
+  const held = chartHeldNotice();
+  if (held) {
+    showComposerAlert(held);
+    return;
+  }
   showComposerAlert('');
 
   const endpoint = getActiveEndpoint(apiConfig);
@@ -1438,17 +2719,39 @@ async function sendUserMessage(overrideText = null, options = {}) {
   }
 
   const typed = (overrideText !== null ? overrideText : el.promptInput.value).trim();
-  const img = options?.overrideImage ?? (overrideText !== null ? null : attachedImage);
+  const rawImgs = (
+    options?.overrideImages ?? (overrideText !== null ? [] : attachedImages)
+  ).slice(0, MAX_IMAGES_PER_MESSAGE);
+  // 不支援的格式（例如舊存檔裡未轉檔的 HEIC）一律不送出
+  const imgs = rawImgs.filter(isSupportedImageDataUrl);
+  if (imgs.length < rawImgs.length) {
+    showDrawToast(`已略過 ${rawImgs.length - imgs.length} 張不支援格式的圖片`, 'warn');
+  }
   const pasted = overrideText !== null ? null : attachedText;
-  if (!typed && !img && !pasted) return;
+  // 文字／JSON 檔案：一般送出取目前附件；重試／補送由 options.overrideFiles 帶入
+  const files = (
+    options?.overrideFiles ?? (overrideText !== null ? [] : attachedFiles)
+  ).slice(0, MAX_FILES_PER_MESSAGE);
+  if (!typed && imgs.length === 0 && !pasted && files.length === 0) return;
+  if (totalImageBase64Bytes(imgs) > MAX_TOTAL_IMAGE_BYTES) {
+    showDrawToast('圖片總大小超過 40 MB，請減少張數後再送出', 'warn');
+    return;
+  }
+
+  // P4：自動檢查迴圈送出的回合帶 pineLoopAuto；其他任何送出（使用者訊息、重新生成、範本）都會停止迴圈
+  const isAutoLoop = Boolean(options?.pineLoopAuto);
+  // 重新生成自動檢查回合：當一般回合重送（照樣停止進行中的迴圈），泡泡仍顯示短標籤，且不開新迴圈
+  const isAutoReplay = !isAutoLoop && Boolean(options?.autoLoopReplay);
+  if (!isAutoLoop && pineLoop) endPineLoop('user-message');
 
   await refreshChartContext();
 
   // 清除輸入欄與暫存附件
   if (overrideText === null) {
     el.promptInput.value = '';
-    attachedImage = null;
+    attachedImages = [];
     attachedText = null;
+    attachedFiles = [];
     renderAttachmentBar();
     autoResizePrompt();
   }
@@ -1466,14 +2769,26 @@ async function sendUserMessage(overrideText = null, options = {}) {
       pastedMeta = { label: '📋 已貼上長文內容', chars: pasted.length };
     }
   }
+  if (files.length > 0) {
+    // 檔案內容放在使用者訊息文字最前面（<attached_file> 區塊）；只附檔案沒打字時補一句預設指令
+    actualPromptForLlm = buildFilesPrompt(files, actualPromptForLlm || '請分析附加內容');
+  }
 
   const userMsg = {
     id: createId(),
     role: 'user',
     text: typed || (transcriptMode ? '請將此逐字稿轉換為 Pine Script v6' : '請分析附加內容'),
-    image: img || undefined,
+    images: imgs.length ? imgs : undefined,
     pasted: pastedMeta || undefined,
+    files: files.length ? files.map((f) => ({ ...f })) : undefined,
   };
+  // P4：自動檢查回合在對話中只顯示標籤（🔁 自動檢查 n/5…），完整提示另存 llmText（重新生成用）
+  if ((isAutoLoop || isAutoReplay) && options?.displayText) {
+    userMsg.text = String(options.displayText);
+    userMsg.llmText = actualPromptForLlm;
+    userMsg.autoLoop = true;
+  }
+  const loopStartText = typed || actualPromptForLlm;
 
   const aiMsg = {
     id: createId(),
@@ -1483,19 +2798,45 @@ async function sendUserMessage(overrideText = null, options = {}) {
     phase: '思考規劃中…',
     tools: [],
     streaming: true,
+    startedAt: Date.now(),
     showDetails: false,
+    via: endpointViaText(endpoint),
+    // 匯出分析用：這則回覆對應的商品與時框（回合開始時的圖表狀態）
+    symbol: chartState.symbol || '',
+    interval: chartState.interval || '',
   };
+  const turnStartSymbol = chartState.symbol || '';
 
   uiMessages.push(userMsg, aiMsg);
-  llmHistory.push({
+  const userHistEntry = {
     role: 'user',
     text: actualPromptForLlm,
-    image: img || undefined,
-  });
+    images: imgs.length ? imgs : undefined,
+  };
+  llmHistory.push(userHistEntry);
 
   isGenerating = true;
+  if (isAutoLoop && pineLoop) pineLoop.pendingAuto = false; // 自動回合確實開始了
   const startedAt = Date.now();
   activeAbortController = new AbortController();
+  const injectedTexts = []; // 本輪中途插入的補充指令（回合結束後寫回 llmHistory）
+  const injectedImages = [];
+  let turnOutcome = 'ok';
+  // CLI 模式：補充指令立刻送給執行中的 CLI；codex／agy 不支援，等本輪結束
+  liveInject =
+    endpoint.protocol === 'cli'
+      ? createLiveInject({
+          queue: injectQueue,
+          supported: !['codex', 'agy'].includes(endpoint.cliVendor),
+          onChange: () => renderMessages(),
+          onInjected: (item) => {
+            injectedTexts.push(item.text || '請分析附加內容');
+            injectedImages.push(...item.images);
+            markInjectedBubbles([item], aiMsg);
+            renderMessages();
+          },
+        })
+      : null;
   updateSendButtonState();
   renderMessages();
   scrollToBottom(true);
@@ -1548,6 +2889,8 @@ async function sendUserMessage(overrideText = null, options = {}) {
           } else if (toolInfo.status === 'ok' && toolInfo.result?.drawnCount != null) {
             found.detail = `已繪製 ${toolInfo.result.drawnCount} 個物件`;
           }
+          const note = refineNoteText(toolInfo.result?.refine);
+          if (note) found.note = note;
         }
         if (toolInfo.name === 'change_symbol' || toolInfo.name === 'set_resolution') {
           void refreshChartContext();
@@ -1557,6 +2900,17 @@ async function sendUserMessage(overrideText = null, options = {}) {
         renderMessages();
       },
       onRequestConfirm: askUserDestructiveConfirm,
+      liveInject,
+      // 工具邊界：取出等待中的純文字補充指令（帶圖片的留到本輪結束後送出）
+      takeInjected: () => {
+        const items = injectQueue.drainText();
+        if (items.length === 0) return '';
+        const text = items.map((it) => it.text).join('\n\n');
+        injectedTexts.push(text);
+        markInjectedBubbles(items, aiMsg);
+        renderMessages();
+        return text;
+      },
     });
 
     aiMsg.streaming = false;
@@ -1575,6 +2929,9 @@ async function sendUserMessage(overrideText = null, options = {}) {
     }
     llmHistory.push({ role: 'assistant', text: out.text || aiMsg.text });
   } catch (err) {
+    turnOutcome = err?.name === 'AbortError' ? 'abort' : 'error';
+    // 中途送過補充時，前一段回答可能已經完成：之後出錯也要保留
+    const answered = liveInject?.used || injectedTexts.length ? aiMsg.text.trim() : '';
     aiMsg.streaming = false;
     aiMsg.elapsedMs = Date.now() - startedAt;
     if (err?.name === 'AbortError') {
@@ -1582,15 +2939,466 @@ async function sendUserMessage(overrideText = null, options = {}) {
       llmHistory.push({ role: 'assistant', text: aiMsg.text });
     } else {
       aiMsg.failed = true;
-      aiMsg.text = err?.message || String(err);
+      aiMsg.settingsHint = true;
+      if (endpoint?.protocol === 'cli' && err?.code) {
+        aiMsg.errCode = String(err.code);
+        aiMsg.text = cliErrorText(err.code, endpoint.cliVendor, endpoint.model, err.message, err.logDir);
+        if (err.detail) aiMsg.errDetail = String(err.detail).slice(0, 300);
+        if (err.code === 'SAFEGUARD_FLAGGED') {
+          // 被擋的提問留在歷史裡會在之後每一輪重送、一再被擋：從對話記憶移除
+          const hi = llmHistory.lastIndexOf(userHistEntry);
+          if (hi >= 0) llmHistory.splice(hi, 1);
+        }
+        if (err.code === 'CLI_OUTDATED') {
+          // 告訴使用者目前版本、需要的版本與手動指令（設定內有「一鍵更新」）
+          const parts = [];
+          if (err.cliVersion) parts.push(`目前 ${err.cliVersion}`);
+          if (err.requiredVersion) parts.push(`需要 ${err.requiredVersion} 或更新`);
+          if (err.updateCommand) parts.push(`手動指令：${err.updateCommand}`);
+          if (parts.length) aiMsg.text += `（${parts.join('；')}）`;
+        }
+      } else {
+        aiMsg.text = err?.message || String(err);
+      }
+      if (answered) {
+        aiMsg.failed = false;
+        aiMsg.text = `${answered}\n\n---\n\n⚠️ 後續回覆失敗：${aiMsg.text}`;
+        // 提問已因安全機制移出歷史時，不能只留下回覆
+        const keep = llmHistory.includes(userHistEntry);
+        if (keep) llmHistory.push({ role: 'assistant', text: answered });
+        aiMsg.historyText = keep ? answered : ''; // 重建歷史時用：不含錯誤訊息
+      }
     }
   } finally {
+    // 停止時若 runAgentTurn 正常返回（例如 Pine 自動驗證中途被停止）也視為中止，避免把佇列自動送出
+    if (turnOutcome === 'ok' && activeAbortController?.signal?.aborted) turnOutcome = 'abort';
     isGenerating = false;
     activeAbortController = null;
+    // 已插入的補充指令接在本輪提問之後寫回歷史（user → assistant 仍交錯，順序：提問、補充、回覆）
+    if (injectedTexts.length) llmHistory = mergeInjectedIntoHistory(llmHistory, userHistEntry, injectedTexts, injectedImages);
+    liveInject = null;
+    // 尚未插入（含已送出但未確認）的：正常結束 → 合併成下一則訊息自動送出；停止或錯誤 → 退回輸入框
+    const restItems = injectQueue.takeRest();
+    if (turnOutcome === 'ok') dropPendingBubbles(restItems);
+    else restoreInjectItemsToComposer(restItems);
     updateSendButtonState();
     renderMessages();
     scrollToBottom(false);
     await persistCurrentSession();
+    await autoSaveAiDrawingsAfterTurn(aiMsg.tools, turnStartSymbol, {
+      preCleared: Boolean(options?.drawingsPreCleared),
+    });
+    if (turnOutcome === 'ok' && restItems.length) {
+      // 使用者在回合中送了補充指令：交給使用者的訊息，自動檢查迴圈停止
+      if (pineLoop) endPineLoop('user-message');
+      await sendQueuedFollowUp(restItems);
+    } else {
+      // P4：Pine loop back（開始或繼續自動檢查迴圈；失敗只結束迴圈，不影響對話）
+      await continuePineLoopAfterTurn({
+        aiMsg,
+        turnOutcome,
+        auto: isAutoLoop,
+        autoReplay: isAutoReplay,
+        startText: loopStartText,
+        userInterrupted: isAutoLoop && injectedTexts.length > 0,
+      });
+    }
+  }
+}
+
+// ── P4：Pine loop back 自動檢查迴圈（改完程式碼 → 存本機版本 → 查編譯錯誤 → 加到圖表 → 再查一次錯誤 → 截圖（可多時框）→ AI 判斷，最多 10 輪）──
+// 判斷規則都在 src/lib/pine-loop.js；這裡只負責呼叫圖表、存版本與送出自動回合。
+// 任何失敗只結束迴圈並提示，不會中斷對話。使用者開啟 pineAutoSave（預設關閉）時，加到圖表後仍無錯的輪次才呼叫 pine_save。
+
+function applyPineLoopPref() {
+  const on = prefs.pineLoopBack !== false;
+  if (el.pineLoopCheck) el.pineLoopCheck.checked = on;
+  if (el.prefPineLoop) el.prefPineLoop.checked = on;
+  if (!on && pineLoop) endPineLoop('disabled');
+  renderPineLoopStatus();
+}
+
+async function setPineLoopPref(on) {
+  prefs = await savePreferences({ pineLoopBack: Boolean(on) });
+  applyPineLoopPref();
+}
+
+function renderPineLoopStatus() {
+  if (!el.pineLoopStatus) return;
+  let t = pineLoopLastResult;
+  if (pineLoop) {
+    t = pineLoopBusy
+      ? `⏳ 檢查中…（已 ${pineLoop.round}/${pineLoop.maxRounds} 輪）`
+      : `第 ${pineLoop.round}/${pineLoop.maxRounds} 輪進行中`;
+  }
+  el.pineLoopStatus.textContent = t;
+  el.pineLoopStatus.title = t;
+}
+
+function setPineLoopBusy(on) {
+  pineLoopBusy = Boolean(on);
+  updateSendButtonState();
+  renderPineLoopStatus();
+}
+
+/** 結束迴圈：取消等待中的步驟、顯示一行結果（提示 + 接在最後一則 AI 回覆後）、存最終版本 */
+function endPineLoop(reason, detail = '') {
+  const st = pineLoop;
+  pineLoop = null;
+  if (pineLoopAbort) {
+    try {
+      pineLoopAbort.abort();
+    } catch (_) {}
+    pineLoopAbort = null;
+  }
+  if (pineLoopBusy) setPineLoopBusy(false);
+  if (!st) return;
+  const text = loopResultText(reason, st.round, st.maxRounds, detail);
+  pineLoopLastResult = text;
+  renderPineLoopStatus();
+  showDrawToast(text, reason === 'passed' ? 'ok' : 'warn');
+  const last = uiMessages[uiMessages.length - 1];
+  if (last && last.role === 'ai' && !last.streaming) {
+    last.text = `${last.text || ''}\n\n${text}`;
+    renderMessages();
+    void persistCurrentSession();
+  }
+  void saveFinalPineVersion(st, reason);
+}
+
+/** 讀出編輯器完整程式碼（大腳本分頁讀取） */
+async function readFullPineCode() {
+  let res = await execOnChart('pine_read_script', {});
+  if (res.status !== 'ok') throw new Error(res.result?.error || '無法讀取 Pine 編輯器程式碼');
+  let r = res.result || {};
+  const parts = [String(r.code ?? '')];
+  for (let i = 0; i < 40 && r.truncated && r.next_start_line; i++) {
+    res = await execOnChart('pine_read_script', { start_line: r.next_start_line });
+    if (res.status !== 'ok') throw new Error(res.result?.error || '無法讀取 Pine 編輯器程式碼');
+    r = res.result || {};
+    parts.push(String(r.code ?? ''));
+  }
+  return parts.join('\n');
+}
+
+/** 最終結果也存一版：程式碼與本迴圈最後一版相同就只更新狀態（換商品／切模式／新訊息時不再讀編輯器） */
+async function saveFinalPineVersion(st, reason) {
+  try {
+    const readCode = !['user-message', 'mode-changed', 'symbol-changed'].includes(reason) && chartState.connected;
+    const code = readCode ? await readFullPineCode().catch(() => null) : null;
+    await finalizePineLoopVersions({
+      loopId: st.id,
+      status: reason,
+      code: code || undefined,
+      symbol: chartState.symbol || st.symbol,
+      round: st.round,
+      errors: [],
+    });
+  } catch (_) {
+    // 版本紀錄失敗不打擾使用者
+  }
+}
+
+/** sendUserMessage 結束時呼叫：使用者回合可能開始迴圈；自動回合決定下一步 */
+async function continuePineLoopAfterTurn({ aiMsg, turnOutcome, auto, autoReplay, startText, userInterrupted }) {
+  try {
+    const wroteCode = turnWroteCode(aiMsg?.tools);
+    if (!auto) {
+      if (
+        !shouldStartLoop({
+          enabled: prefs.pineLoopBack !== false,
+          mode: activeMode,
+          outcome: turnOutcome,
+          wroteCode,
+          autoReplay,
+        })
+      ) {
+        return;
+      }
+      pineLoop = createLoopState({ originalRequest: startText, symbol: chartState.symbol, maxRounds: PINE_LOOP_MAX_ROUNDS });
+      pineLoopLastResult = '';
+    }
+    const st = pineLoop;
+    if (!st) return;
+    const d = decideAfterTurn(st, {
+      outcome: turnOutcome,
+      enabled: prefs.pineLoopBack !== false,
+      mode: activeMode,
+      symbol: chartState.symbol,
+      wroteCode,
+      text: aiMsg?.text || '',
+      userInterrupted,
+    });
+    if (d.action === 'none') {
+      if (pineLoop === st) pineLoop = null;
+      return;
+    }
+    if (d.action === 'stop') {
+      endPineLoop(d.reason, d.detail || '');
+      return;
+    }
+    st.timeframes = Array.isArray(d.timeframes) ? d.timeframes : []; // AI 在這則回覆指定的截圖時框（下一次檢查用）
+    await runPineLoopCheck(st.id);
+  } catch (err) {
+    if (err?.name === 'AbortError') return; // 停止鍵已結束迴圈
+    endPineLoop('error', err?.message || String(err));
+  }
+}
+
+/** 檢查一輪：存版本 → 編譯錯誤 → （無錯）加到圖表、等待、截圖 → 送出自動回合 */
+async function runPineLoopCheck(loopId) {
+  const ac = new AbortController();
+  pineLoopAbort = ac;
+  setPineLoopBusy(true);
+  const alive = () => Boolean(pineLoop && pineLoop.id === loopId && !ac.signal.aborted);
+  try {
+    await refreshChartContext();
+    if (!alive()) return;
+    const ctxStop = checkLoopContext(pineLoop, {
+      enabled: prefs.pineLoopBack !== false,
+      mode: activeMode,
+      symbol: chartState.symbol,
+    });
+    if (ctxStop) return void endPineLoop(ctxStop);
+
+    // 1. 讀程式碼  2. 編譯錯誤
+    const code = await readFullPineCode();
+    if (!alive()) return;
+    const er = await execOnChart('pine_get_errors', {});
+    if (!alive()) return;
+    if (er.status !== 'ok') throw new Error(er.result?.error || '無法讀取編譯錯誤');
+    const errors = Array.isArray(er.result?.errors) ? er.result.errors : [];
+    const warnings = Array.isArray(er.result?.warnings) ? er.result.warnings : [];
+    const before = pineLoop;
+    // 程式碼改過、token 數卻和上一輪一模一樣：是還沒更新的舊標記，等加到圖表後再讀一次才算數
+    const staleToken = errors.length > 0 && errors.every((e) => tokenCountFromErrors([e])) && errorsKey(errors) === before.lastErrorsKey;
+    const dec = decideAfterCheck(before, { errors: staleToken ? [] : errors });
+    pineLoop = { ...dec.state, versions: (dec.state.versions || 0) + 1 };
+    const st = pineLoop;
+
+    // 每一輪都存一個本機版本
+    await addPineVersion(
+      makeVersionEntry({
+        code,
+        symbol: chartState.symbol || st.symbol,
+        round: st.round,
+        errors,
+        status: errors.length ? 'compile-error' : 'checking',
+        loopId: st.id,
+      })
+    ).catch(() => {});
+    if (!alive()) return;
+
+    if (dec.action === 'stop') return void endPineLoop(dec.reason, dec.detail || '');
+    const sendFix = async (errs, warns) => {
+      const round = st.round + 1;
+      // token 超量：記下實測值校正本機預檢，並把最大的函式放進修正提示
+      const preflight = tokenCountFromErrors(errs) ? await recordTokenCount(code, errs).catch(() => null) : null;
+      if (!alive()) return;
+      const prompt = buildCompileFixPrompt({
+        preflight,
+        originalRequest: st.originalRequest,
+        round,
+        maxRounds: st.maxRounds,
+        errors: errs,
+        warnings: warns,
+      });
+      await sendPineLoopTurn('fix', prompt, null, ac);
+    };
+    if (dec.action === 'fix-errors') return void (await sendFix(errors, warnings));
+
+    // 3. 沒有編譯錯誤：加到圖表 → 等圖表繪製 → 截圖 + 指標數值
+    const add = await execOnChart('pine_add_to_chart', {});
+    if (!alive()) return;
+    const addInfo =
+      add.status === 'ok' && add.result && typeof add.result === 'object'
+        ? add.result
+        : { clicked: false, reason: add.result?.error || '無法執行加到圖表' };
+    await loopSleep(addInfo.clicked ? 2500 : 600, ac.signal);
+    if (!alive()) return;
+    // token 超量等錯誤要到加入圖表時才會出現：再讀一次，有錯就走修正，不拿去做截圖判斷
+    const late = await execOnChart('pine_get_errors', {});
+    if (!alive()) return;
+    const lateOk = late.status === 'ok' && Array.isArray(late.result?.errors);
+    const lateErrors = lateOk ? late.result.errors : staleToken ? errors : []; // 讀不到就沿用先前的 token 錯誤，不當作通過
+    if (lateErrors.length) {
+      const lateDec = decideAfterCheck(before, { errors: lateErrors }); // 用檢查前的狀態，才認得出「和上一輪相同的錯誤」
+      pineLoop = { ...lateDec.state, versions: st.versions };
+      if (lateDec.action === 'stop') return void endPineLoop(lateDec.reason, lateDec.detail || '');
+      return void (await sendFix(lateErrors, Array.isArray(late.result?.warnings) ? late.result.warnings : []));
+    }
+    // 使用者開啟了自動儲存才存；確定加到圖表後也沒有錯誤才存（失敗不中斷迴圈）
+    const saveInfo = prefs.pineAutoSave === true && addInfo.clicked && lateOk ? await maybeAutoSave(dec, () => autoSavePineScript(st)) : null; // 閘門在 pine-loop.js（有測試）
+    if (!alive()) return;
+    const { images: shotImages, shots } = await captureJudgeShots(st, ac, alive);
+    if (!alive()) return;
+    const shot = shotImages.length > 0;
+    const sv = await execOnChart('get_all_study_values', {});
+    if (!alive()) return;
+    // 最終確認（已達上限）：同一輪號、只判斷不修正
+    const final = Boolean(st.finalJudge);
+    const prompt = buildScreenshotJudgePrompt({
+      originalRequest: st.originalRequest,
+      round: final ? st.round : st.round + 1,
+      maxRounds: st.maxRounds,
+      addToChart: addInfo,
+      screenshotOk: shot,
+      shots,
+      save: saveInfo,
+      studyValues: sv.status === 'ok' ? summarizeStudyValues(sv.result) : '',
+      warnings,
+      final,
+    });
+    await sendPineLoopTurn(final ? 'final' : 'judge', prompt, shot ? shotImages : null, ac);
+  } finally {
+    if (pineLoopAbort === ac) pineLoopAbort = null;
+    if (pineLoopBusy && !pineLoopAbort) setPineLoopBusy(false);
+  }
+}
+
+/** 自動儲存腳本到 TradingView（pine_save）；任何失敗都回傳 {saved:false, reason}，不丟錯 */
+async function autoSavePineScript(st) {
+  const name = autoScriptName(chartState.symbol || st?.symbol);
+  try {
+    const r = await execOnChart('pine_save', { name });
+    if (r.status === 'ok' && r.result && typeof r.result === 'object') return r.result;
+    return { saved: false, name, reason: r.result?.error || '無法執行儲存' };
+  } catch (err) {
+    return { saved: false, name, reason: err?.message || String(err) };
+  }
+}
+
+/** 截一張目前圖表的圖（壓縮後的 dataUrl；失敗回傳 null） */
+async function captureChartShot() {
+  const cap = await chrome.runtime.sendMessage({ type: 'CAPTURE_CHART' }).catch(() => null);
+  return cap?.ok && cap.dataUrl ? await compressImageDataUrl(cap.dataUrl).catch(() => null) : null;
+}
+
+/**
+ * 截圖：AI 沒指定時框 → 只截目前時框（舊行為）。有指定 → 目前時框先截，其餘逐一切換（最多 3 次）後截圖，
+ * 最後（含中止、出錯）一定用 finally 切回使用者原本的時框（1 次切回）。
+ * 回傳 { images: dataUrl[], shots: [{tf, ok}] }；images 與 shots 中 ok 的項目順序一致。
+ */
+async function captureJudgeShots(st, ac, alive) {
+  const origTf = String(chartState.interval || '').trim(); // 使用者原本的時框（切回用，原字串）
+  const plan = origTf ? planScreenshotTimeframes(st.timeframes, origTf).slice(0, PINE_LOOP_MAX_TIMEFRAMES) : [];
+  if (!plan.length) {
+    const one = await captureChartShot();
+    return { images: one ? [one] : [], shots: [] };
+  }
+  // 切換／截圖／finally 切回的邏輯在 pine-loop.js（captureTimeframeShots，有測試）；切換未 settled 的時框不截圖、標 ok:false
+  return await captureTimeframeShots({
+    plan,
+    origTf,
+    switchTo: (tf) => execOnChart('set_resolution', { resolution: tf }),
+    capture: () => captureChartShot(),
+    alive,
+    wait: (ms) => loopSleep(ms, ac.signal),
+    onRestoreFail: (tf) => showDrawToast(`無法自動切回原本的時框 ${tf}，請手動切回`, 'warn'),
+  });
+}
+
+/** 送出一個自動回合（走一般 sendUserMessage：停止、歷史、保存都照常） */
+async function sendPineLoopTurn(kind, prompt, images, ac) {
+  if (!pineLoop || ac.signal.aborted) return;
+  pineLoop = autoSendState(pineLoop, kind); // 'final' 不加輪數
+  const st = pineLoop;
+  st.pendingAuto = true;
+  if (pineLoopAbort === ac) pineLoopAbort = null;
+  setPineLoopBusy(false);
+  await sendUserMessage(prompt, {
+    overrideImages: Array.isArray(images) ? images : [],
+    pineLoopAuto: true,
+    displayText: buildAutoTurnLabel(kind, st.round, st.maxRounds),
+  });
+  // 回合沒有真的開始（例如 API 未設定、監控忙碌）→ 結束迴圈，避免卡住
+  if (pineLoop && pineLoop.id === st.id && pineLoop.pendingAuto) endPineLoop('error', '自動檢查訊息無法送出');
+}
+
+// ── P5：Pine 版本紀錄（還原到編輯器／下載 .pine）──────────────
+async function openPineVersions() {
+  el.pineVersionsModal.hidden = false;
+  await renderPineVersions();
+}
+
+async function renderPineVersions() {
+  const list = await getPineVersions().catch(() => []);
+  pineVersionsCache = list;
+  if (!list.length) {
+    el.pineVersionsList.innerHTML =
+      '<div class="cp-pref-sub">目前沒有版本紀錄。開啟「🔁 自動檢查迴圈」後，AI 每次修改 Pine 程式碼都會自動存一份。</div>';
+    return;
+  }
+  el.pineVersionsList.innerHTML = list
+    .slice()
+    .reverse()
+    .map((v) => {
+      const time = new Date(Number(v.createdAt) || 0).toLocaleString('zh-TW', { hour12: false });
+      const status = VERSION_STATUS_TEXT[v.status] || String(v.status || '');
+      const lines = String(v.code || '').split('\n').length;
+      const errN = Array.isArray(v.errors) ? v.errors.length : 0;
+      const id = escapeHtml(v.id);
+      return `<div class="cp-pine-ver-item">
+        <div class="cp-pine-ver-meta">
+          <span>${escapeHtml(time)} · ${escapeHtml(shortSymbol(v.symbol) || '—')} · 第 ${escapeHtml(v.round)} 輪</span>
+          <span class="cp-pine-ver-sub">${escapeHtml(status)} · ${lines} 行${errN ? ` · ${errN} 個編譯錯誤` : ''}</span>
+        </div>
+        <div class="cp-pine-ver-actions">
+          <button type="button" class="cp-link-btn" data-ver-restore="${id}">還原</button>
+          <button type="button" class="cp-link-btn" data-ver-download="${id}">下載 .pine</button>
+        </div>
+      </div>`;
+    })
+    .join('');
+}
+
+/** 還原：用既有的 pine_set_script 寫回編輯器（只改編輯器，不存到雲端） */
+async function restorePineVersion(id) {
+  const v = pineVersionsCache.find((x) => x && x.id === id);
+  if (!v) return;
+  if (isGenerating || pineLoopBusy) {
+    showDrawToast('AI 正在執行中，請先停止或等它完成再還原', 'warn');
+    return;
+  }
+  const when = new Date(Number(v.createdAt) || 0).toLocaleString('zh-TW', { hour12: false });
+  if (!confirm(`要把 Pine 編輯器的程式碼還原成 ${when}（第 ${v.round} 輪）的版本嗎？\n只會改編輯器內容，不會存到 TradingView 雲端。`)) {
+    return;
+  }
+  const res = await execOnChart('pine_set_script', { code: String(v.code || '') });
+  if (res.status === 'ok') {
+    showDrawToast('✓ 已還原到 Pine 編輯器（尚未加到圖表、也未存到雲端）', 'ok');
+  } else {
+    showDrawToast(`還原失敗：${res.result?.error || '無法寫入 Pine 編輯器'}`, 'warn');
+  }
+}
+
+function downloadPineVersion(id) {
+  const v = pineVersionsCache.find((x) => x && x.id === id);
+  if (!v) return;
+  downloadBlobFile(new Blob([String(v.code || '')], { type: 'text/plain;charset=utf-8' }), pineVersionFilename(v));
+}
+
+/** 回合結束後把沒插入的補充指令合併成一則訊息送出；無法送出時退回輸入框 */
+async function sendQueuedFollowUp(items) {
+  const { text, images, droppedImages } = combineItems(items);
+  if (
+    isGenerating ||
+    monitor?.isBusy() ||
+    isTuneRunning() ||
+    !isEndpointConfigured(getActiveEndpoint(apiConfig)) ||
+    totalImageBase64Bytes(images) > MAX_TOTAL_IMAGE_BYTES
+  ) {
+    restoreInjectItemsToComposer(items, '補充指令無法自動送出，已退回輸入框');
+    return;
+  }
+  if (droppedImages > 0) {
+    showDrawToast(`補充指令最多 ${MAX_IMAGES_PER_MESSAGE} 張圖片，已略過 ${droppedImages} 張`, 'warn');
+  }
+  try {
+    await sendUserMessage(text, images.length ? { overrideImages: images } : {});
+  } catch (err) {
+    console.warn('[ChartPilot] 補充指令送出失敗', err);
+    restoreInjectItemsToComposer(items, '補充指令送出失敗，已退回輸入框');
   }
 }
 
@@ -1598,46 +3406,81 @@ function stopGeneration() {
   if (activeAbortController) {
     activeAbortController.abort();
   }
+  // P4：檢查階段（加到圖表／等待／截圖）按停止 → 立即結束迴圈；回合中按停止由回合結束時判定為 stopped
+  if (pineLoop && !isGenerating) endPineLoop('stopped');
 }
 
 async function regenerateFromUserMessage(msgId) {
   if (isGenerating) return;
+  // 要在截斷對話之前擋下，否則舊回覆沒了、新的也送不出去
+  const held = chartHeldNotice();
+  if (held) {
+    showComposerAlert(held);
+    return;
+  }
+  restorePendingInjects();
   const idx = uiMessages.findIndex((m) => m.id === msgId && m.role === 'user');
   if (idx < 0) return;
   const target = uiMessages[idx];
-  const promptText = target.text || '';
-  const promptImage = target.image || null;
-  if (!promptText && !promptImage) return;
+  const promptText = target.llmText || target.text || '';
+  const promptImages = msgImages(target);
+  const promptFiles = Array.isArray(target.files) ? target.files : [];
+  if (!promptText && promptImages.length === 0 && promptFiles.length === 0) return;
 
   // 截斷該則提問與其後的回覆，並重建對齊的 llmHistory
   const priorMsgs = uiMessages.slice(0, idx);
   uiMessages = priorMsgs;
   llmHistory = [];
-  for (const m of priorMsgs) {
+  for (let k = 0; k < priorMsgs.length; k++) {
+    const m = priorMsgs[k];
+    if (m.role === 'user' && m.injectState === 'injected') {
+      // 執行中插入的補充指令：接回前一則提問（與當時送出的歷史一致，不產生連續兩則 user）
+      const prevUser = llmHistory[llmHistory.length - 1];
+      if (prevUser?.role === 'user') {
+        llmHistory = mergeInjectedIntoHistory(llmHistory, prevUser, m.text, msgImages(m));
+      }
+      continue;
+    }
+    if (m.role === 'user' && m.injectState === 'pending') continue;
     if (m.role === 'user') {
+      // 被安全機制擋下的提問不放回歷史（否則之後每一輪都會再被擋）
+      // 提問與回覆之間可能夾著中途補充的訊息
+      const reply = priorMsgs.slice(k + 1).find((x) => x.role === 'ai' || !x.injectState);
+      if (reply?.errCode === 'SAFEGUARD_FLAGGED') continue;
       llmHistory.push({
         role: 'user',
-        text: m.text || '',
-        image: m.image || undefined,
+        // 自動檢查回合（P4）顯示的是標籤，送給模型的完整提示存在 llmText
+        text: m.llmText || buildFilesPrompt(m.files, m.text || ''),
+        images: msgImages(m).length ? msgImages(m) : undefined,
       });
-    } else if (m.role === 'ai' && !m.failed && m.text) {
+    } else if (m.role === 'ai' && !m.failed && (m.historyText ?? m.text)) {
       llmHistory.push({
         role: 'assistant',
-        text: m.text,
+        text: m.historyText ?? m.text,
       });
     }
   }
-  await sendUserMessage(promptText, promptImage ? { overrideImage: promptImage } : {});
+  const retryOpts = {};
+  if (promptImages.length) retryOpts.overrideImages = promptImages;
+  if (promptFiles.length) retryOpts.overrideFiles = promptFiles;
+  if (target.autoLoop) {
+    // 自動檢查回合（P4）：用完整提示重送一次一般回合，泡泡保留短標籤；不以隱藏提示當原始需求開新迴圈
+    retryOpts.autoLoopReplay = true;
+    retryOpts.displayText = target.text || '';
+  }
+  await sendUserMessage(promptText, retryOpts);
 }
 
 function startNewChat() {
+  if (pineLoop) endPineLoop('stopped');
   if (isGenerating) stopGeneration();
   sessionId = createId();
   sessionLastSymbol = '';
   uiMessages = [];
   llmHistory = [];
-  attachedImage = null;
+  attachedImages = [];
   attachedText = null;
+  attachedFiles = [];
   editingTemplateId = null;
   activeTemplateCategory = 'pinned';
   templateSearchQuery = '';
@@ -1645,6 +3488,8 @@ function startNewChat() {
   el.tplSearchInput.value = '';
   el.tplSearchClear.hidden = true;
   showComposerAlert('');
+  // 舊對話中等待插入的補充指令不帶進新對話自動送出：退回輸入框
+  restorePendingInjects();
   renderAttachmentBar();
   renderMessages();
   void renderTemplatesList();
@@ -1701,16 +3546,24 @@ function fillTemplateIntoInput(tpl) {
 
 async function executeTemplate(tpl) {
   if (isGenerating) return;
+  const held = chartHeldNotice();
+  if (held) {
+    showComposerAlert(held);
+    return;
+  }
   el.tplEditor.hidden = true;
   const isCopilot = activeMode === 'copilot';
 
   // F3 前置動作 1：畫圖前先清除舊 AI 繪圖（只刪 AI 圖，不動使用者原圖）
+  // P8 D2：清除在回合工具清單之外，要告訴回合結束的自動保留「已先清除」→ 以圖上為準取代存檔
+  let drawingsPreCleared = false;
   if (isCopilot && tpl.clearAiBefore && chartState.connected) {
-    await execOnChart('clear_ai_drawings', {}).catch(() => {});
+    const clr = await execOnChart('clear_ai_drawings', {}).catch(() => null);
+    drawingsPreCleared = clr?.status === 'ok';
   }
 
   // F3 前置動作 2：執行前自動擷取圖表截圖
-  let overrideImage = null;
+  let overrideImages = null;
   if (isCopilot && tpl.autoCapture) {
     showComposerAlert('');
     const res = await chrome.runtime.sendMessage({ type: 'CAPTURE_CHART' });
@@ -1718,22 +3571,18 @@ async function executeTemplate(tpl) {
       showComposerAlert(res?.error || '無法擷取圖表畫面，請確認 TradingView 圖表分頁已打開。');
       return;
     }
-    overrideImage = await compressImageDataUrl(res.dataUrl);
+    const shot = await compressImageDataUrl(res.dataUrl);
+    if (!shot) return;
+    overrideImages = [shot];
   }
 
-  await sendUserMessage(tpl.body, overrideImage ? { overrideImage } : {});
+  const sendOpts = overrideImages ? { overrideImages } : {};
+  if (drawingsPreCleared) sendOpts.drawingsPreCleared = true;
+  await sendUserMessage(tpl.body, sendOpts);
 
-  // F3 後置動作 3：執行完畢後自動將 AI 繪圖存到本機
-  if (isCopilot && tpl.autoSaveLocal && chartState.connected) {
-    const res = await execOnChart('get_ai_drawings', {}).catch(() => null);
-    const specs = res?.status === 'ok' ? (res.result?.specs || []) : [];
-    if (specs.length > 0) {
-      const sym = res.result.symbol || chartState.symbol;
-      await saveLocalDrawingsForSymbol(sym, specs);
-      await refreshLocalSavedDrawingsBadge();
-      showDrawToast(`✓ 已自動將 ${specs.length} 個 AI 繪圖存到本機（${shortSymbol(sym)}）`, 'ok');
-    }
-  }
+  // F3 後置動作 3（autoSaveLocal）：sendUserMessage 的 finally 已呼叫 autoSaveAiDrawingsAfterTurn，
+  // 每個畫過圖的回合都會自動存本機（且與已存的合併），這裡不再重複存一次。
+  // （原本此處呼叫一個未定義的函式會丟 ReferenceError。）
 }
 
 // F4：對話進行中於輸入框上方顯示釘選範本快捷列
@@ -2117,8 +3966,13 @@ async function renderHistoryList() {
       <div class="cp-drawer-item-body">${s.mode === 'pine' ? 'Pine 工作室' : '圖表 Copilot'}${symMeta} · ${escapeHtml(dateStr)}</div>
     `;
     item.querySelector(`[data-load-ses="${s.id}"]`).addEventListener('click', async () => {
+      // 開啟舊對話會切換商品，調參途中不可以
+      if (isTuneRunning()) return showDrawToast(chartHeldNotice(), 'warn');
+      if (pineLoop) endPineLoop('stopped');
       if (isGenerating) stopGeneration();
-      sessionId = s.id;
+      restorePendingInjects();
+      // 市場監控紀錄由監控器獨佔寫入；開啟後繼續對話會另存成新對話，避免混進監控紀錄
+      sessionId = s.id === MONITOR_SESSION_ID ? createId() : s.id;
       sessionLastSymbol = lastSym;
       activeMode = s.mode === 'pine' ? 'pine' : 'copilot';
       uiMessages = Array.isArray(s.uiMessages) ? s.uiMessages : [];
@@ -2225,6 +4079,14 @@ function bindEvents() {
   el.calloutOpenApi.addEventListener('click', () => openSettingsModal('api'));
   el.profileBtn.addEventListener('click', () => openSettingsModal('personal'));
   el.settingsCloseBtn.addEventListener('click', closeSettingsModal);
+  el.checkUpdateBtn?.addEventListener('click', () => void runUpdateCheck(true));
+  el.updateNoticeLink?.addEventListener('click', (e) => {
+    const href = el.updateNoticeLink.href;
+    if (chrome.tabs?.create && href.startsWith('https://github.com/')) {
+      e.preventDefault();
+      void chrome.tabs.create({ url: href });
+    }
+  });
   el.settingsModal.addEventListener('click', (e) => {
     if (e.target === el.settingsModal) closeSettingsModal();
   });
@@ -2443,6 +4305,42 @@ function bindEvents() {
     });
   });
 
+  el.modeToggle.querySelectorAll('[data-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => setMode(btn.dataset.mode));
+  });
+  el.cliVendor.addEventListener('change', () => {
+    // 換廠商：先把目前廠商的模型／強度存進暫存，再畫新廠商自己的設定（不清掉任何一方）
+    syncCurrentProviderDraftFromInputs();
+    renderSettingsModalProvider('cli');
+  });
+  el.cliModel.addEventListener('change', () => {
+    el.cliModelCustom.hidden = el.cliModel.value !== CLI_CUSTOM_MODEL;
+    if (!el.cliModelCustom.hidden) el.cliModelCustom.focus();
+  });
+  el.cliUpdateBtn.addEventListener('click', () => { void handleCliUpdate(); });
+  el.cliUpdateCheck.addEventListener('click', () => { void handleCliVersionCheck(); });
+  el.cliAccountRefresh.addEventListener('click', () => { void loadCliAccount(); });
+  el.cliUpdateCopy.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(el.cliUpdateCmd.value);
+      el.cliUpdateCopy.textContent = '已複製';
+    } catch (_) {
+      el.cliUpdateCmd.select();
+      el.cliUpdateCopy.textContent = '請按 Ctrl+C';
+    }
+    setTimeout(() => { el.cliUpdateCopy.textContent = '複製'; }, 1500);
+  });
+  el.cliCopy.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(el.cliInstall.value);
+      el.cliCopy.textContent = '已複製';
+    } catch (_) {
+      el.cliInstall.select();
+      el.cliCopy.textContent = '請按 Ctrl+C';
+    }
+    setTimeout(() => { el.cliCopy.textContent = '複製'; }, 1500);
+  });
+
   el.protocolSelect.addEventListener('change', updateResolvedUrlPreview);
   el.baseUrlInput.addEventListener('input', updateResolvedUrlPreview);
   el.modelInput.addEventListener('input', updateResolvedUrlPreview);
@@ -2629,6 +4527,7 @@ function bindEvents() {
       b.addEventListener('click', async () => {
         const idx = Number(b.dataset.paneIdx);
         el.chartMenu.hidden = true;
+        if (isTuneRunning()) return showDrawToast(chartHeldNotice(), 'warn');
         await execOnChart('set_active_chart', { index: idx });
         await refreshChartContext();
       });
@@ -2646,8 +4545,7 @@ function bindEvents() {
       showComposerAlert(res?.error || '無法擷取圖表畫面，請確認 TradingView 圖表分頁已打開。');
       return;
     }
-    attachedImage = await compressImageDataUrl(res.dataUrl);
-    renderAttachmentBar();
+    addAttachedImages([await compressImageDataUrl(res.dataUrl)]);
     if (!el.promptInput.value.trim()) {
       el.promptInput.value = '請結合這張圖表截圖與 K 線數據，分析目前的趨勢結構、關鍵支撐壓力位與交易規劃。';
       autoResizePrompt();
@@ -2658,23 +4556,51 @@ function bindEvents() {
   el.transcriptBtn.addEventListener('click', () => setTranscriptMode(!transcriptMode));
   el.transcriptExit.addEventListener('click', () => setTranscriptMode(false));
 
+  // P5：Pine 自動檢查迴圈開關（與設定視窗同步、存在 prefs.pineLoopBack）與版本紀錄
+  el.pineLoopCheck?.addEventListener('change', () => void setPineLoopPref(el.pineLoopCheck.checked));
+  el.pineVersionsBtn?.addEventListener('click', () => void openPineVersions());
+  el.pineVersionsClose?.addEventListener('click', () => {
+    el.pineVersionsModal.hidden = true;
+  });
+  el.pineVersionsModal?.addEventListener('click', (e) => {
+    if (e.target === el.pineVersionsModal) el.pineVersionsModal.hidden = true;
+  });
+  el.pineVersionsList?.addEventListener('click', (e) => {
+    const r = e.target.closest('[data-ver-restore]');
+    if (r) return void restorePineVersion(r.getAttribute('data-ver-restore'));
+    const d = e.target.closest('[data-ver-download]');
+    if (d) downloadPineVersion(d.getAttribute('data-ver-download'));
+  });
+
   // 附加檔案、剪貼簿貼圖／長文與語音輸入
+  el.fileInput.accept = FILE_INPUT_ACCEPT;
   el.attachBtn.addEventListener('click', () => el.fileInput.click());
   el.fileInput.addEventListener('change', async () => {
-    const file = el.fileInput.files?.[0];
+    const files = Array.from(el.fileInput.files || []);
     el.fileInput.value = '';
-    if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      showComposerAlert('請選擇圖片檔案。');
-      return;
+    if (files.length === 0) return;
+    if (!(await attachFiles(files))) {
+      showComposerAlert('請選擇圖片或文字檔案。');
     }
-    const reader = new FileReader();
-    reader.onload = async () => {
-      attachedImage = await compressImageDataUrl(String(reader.result));
-      renderAttachmentBar();
-    };
-    reader.readAsDataURL(file);
   });
+
+  // 拖放圖片檔到輸入區：追加為附圖
+  const dropZone = el.promptInput.closest('.cp-composer') || el.promptInput.parentElement;
+  // 拖放時只讀得到 MIME（.py／.pine 常為空字串），所以任何檔案都先接受，放下後再逐一判斷並提示
+  const hasImageFile = (e) => Array.from(e.dataTransfer?.items || []).some((it) => it.kind === 'file');
+  if (dropZone) {
+    dropZone.addEventListener('dragover', (e) => {
+      if (!hasImageFile(e)) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'copy';
+    });
+    dropZone.addEventListener('drop', (e) => {
+      const files = Array.from(e.dataTransfer?.files || []);
+      if (files.length === 0) return;
+      e.preventDefault();
+      void attachFiles(files);
+    });
+  }
 
   el.voiceBtn.addEventListener('click', toggleVoiceInput);
 
@@ -2682,25 +4608,22 @@ function bindEvents() {
   el.promptInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
-      if (!isGenerating) void sendUserMessage();
+      // 執行中按 Enter：排入插入佇列（下一個工具步驟插入，或本輪結束後送出）
+      if (isGenerating) queueInjectFromComposer();
+      else void sendUserMessage();
     }
   });
 
   el.promptInput.addEventListener('paste', (e) => {
     const items = Array.from(e.clipboardData?.items || []);
-    const imgItem = items.find((it) => it.type.startsWith('image/'));
-    if (imgItem) {
-      const file = imgItem.getAsFile();
-      if (file) {
-        e.preventDefault();
-        const reader = new FileReader();
-        reader.onload = async () => {
-          attachedImage = await compressImageDataUrl(String(reader.result));
-          renderAttachmentBar();
-        };
-        reader.readAsDataURL(file);
-        return;
-      }
+    const pastedFiles = items
+      .filter((it) => it.kind === 'file')
+      .map((it) => it.getAsFile())
+      .filter((f) => f && (f.type.startsWith('image/') || isTextAttachment(f.name, f.type)));
+    if (pastedFiles.length > 0) {
+      e.preventDefault();
+      void attachFiles(pastedFiles);
+      return;
     }
 
     const text = e.clipboardData?.getData('text') || '';
@@ -2718,12 +4641,21 @@ function bindEvents() {
   });
 
   el.sendBtn.addEventListener('click', () => {
-    if (isGenerating) stopGeneration();
+    if (isGenerating) queueInjectFromComposer();
     else void sendUserMessage();
+  });
+
+  el.stopBtn?.addEventListener('click', () => {
+    // P4：Pine 自動檢查迴圈的檢查階段（不在回合內）也可停止
+    if (isGenerating || pineLoop) stopGeneration();
   });
 
   // 訊息區委派點擊：存成範本、複製整則訊息、重新生成、複製程式碼、載入至編輯器、展開／收合執行細節
   el.messages.addEventListener('click', async (e) => {
+    if (e.target.closest('[data-open-settings]')) {
+      openSettingsModal('api');
+      return;
+    }
     const saveMsgTplBtn = e.target.closest('[data-save-msg-tpl]');
     if (saveMsgTplBtn) {
       const id = saveMsgTplBtn.getAttribute('data-save-msg-tpl');
@@ -2783,10 +4715,25 @@ function bindEvents() {
       return;
     }
 
+    const exportBtn = e.target.closest('[data-export-analysis]');
+    if (exportBtn) {
+      const id = exportBtn.getAttribute('data-export-analysis');
+      const msg = uiMessages.find((m) => m.id === id);
+      if (msg) await exportAnalysisForMessage(msg, exportBtn);
+      return;
+    }
+
     const regenMsgBtn = e.target.closest('[data-regen-msg]');
     if (regenMsgBtn) {
       const id = regenMsgBtn.getAttribute('data-regen-msg');
       if (id) void regenerateFromUserMessage(id);
+      return;
+    }
+
+    const injectRmBtn = e.target.closest('[data-inject-rm]');
+    if (injectRmBtn) {
+      const id = injectRmBtn.getAttribute('data-inject-rm');
+      if (id) removePendingInject(id);
       return;
     }
 
@@ -2869,6 +4816,214 @@ function bindEvents() {
   chrome.tabs?.onActivated?.addListener(() => void refreshChartContext());
 }
 
+// ── 市場監控：定時自動重新分析目前圖表（邏輯在 src/lib/monitor.js；預設關閉）──────────
+const mon = {
+  btn: document.getElementById('cp-monitor-btn'),
+  strip: document.getElementById('cp-monitor-strip'),
+  stripText: document.getElementById('cp-mon-strip-text'),
+  stripOff: document.getElementById('cp-mon-strip-off'),
+  drawer: document.getElementById('cp-monitor-drawer'),
+  close: document.getElementById('cp-mon-close'),
+  enabled: document.getElementById('cp-mon-enabled'),
+  value: document.getElementById('cp-mon-value'),
+  unit: document.getElementById('cp-mon-unit'),
+  ivMsg: document.getElementById('cp-mon-iv-msg'),
+  promptSrc: document.getElementById('cp-mon-prompt-src'),
+  promptText: document.getElementById('cp-mon-prompt-text'),
+  gate: document.getElementById('cp-mon-gate'),
+  moveRow: document.getElementById('cp-mon-move-row'),
+  move: document.getElementById('cp-mon-move'),
+  replace: document.getElementById('cp-mon-replace'),
+  status: document.getElementById('cp-mon-status'),
+};
+let monitor = null;
+let monitorDismissedErrAt = 0;
+// 模擬帳戶（不是真實下單）：整頁只有一個，市場監控與「模擬交易」分頁共用；一般對話不給
+const paperRuntime = createPaperRuntime();
+
+function monitorErrorText(err, endpoint) {
+  if (endpoint?.protocol === 'cli' && err?.code) {
+    return cliErrorText(err.code, endpoint.cliVendor, endpoint.model, err.message, err.logDir);
+  }
+  return err?.message || String(err);
+}
+
+async function resolveMonitorPrompt(cfg) {
+  if (cfg.source === 'custom') return cfg.text || '';
+  if (!cfg.templateId) return '';
+  const list = await getTemplates('copilot');
+  return list.find((t) => t.id === cfg.templateId)?.body || '';
+}
+
+function monitorClock(ms) {
+  const d = new Date(ms);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+function renderMonitorStatus(s) {
+  if (!mon.strip) return;
+  mon.btn.classList.toggle('active', s.enabled);
+  if (mon.enabled.checked !== s.enabled) mon.enabled.checked = s.enabled;
+
+  const err = s.lastError;
+  const showStoppedErr = !s.enabled && err && err.at !== monitorDismissedErrAt;
+  mon.strip.hidden = !s.enabled && !showStoppedErr;
+  mon.strip.classList.toggle('cp-mon-error', Boolean(showStoppedErr || (s.enabled && err)));
+  mon.strip.classList.toggle('cp-mon-paused', s.enabled && s.blocked);
+  mon.stripOff.textContent = s.enabled ? '關閉' : '知道了';
+
+  let line = '';
+  if (!s.enabled) {
+    line = showStoppedErr ? `監控已自動關閉：${err.text}` : '';
+  } else if (s.blocked) {
+    line = '監控待命 · 另一個視窗正在監控';
+  } else if (s.inFlight) {
+    line = `監控中 · 更新中${s.phase ? `（${s.phase}）` : ''} · #${s.runCount + 1}`;
+  } else {
+    const parts = ['監控中'];
+    if (s.nextRunAt != null) parts.push(`下次 ${formatCountdown(s.nextRunAt - Date.now())}`);
+    if (s.lastRunAt != null) parts.push(`上次 ${monitorClock(s.lastRunAt)}`);
+    parts.push(`#${s.runCount}`);
+    if (s.resumed) parts.push('已恢復');
+    if (s.skipReason) parts.push(`略過：${s.skipReason}`);
+    if (err) parts.push(`錯誤：${err.text}`);
+    line = parts.join(' · ');
+  }
+  mon.stripText.textContent = line;
+  mon.stripText.title = line ? `${line}\n（點擊開啟市場監控設定）` : '開啟市場監控設定';
+  if (!mon.drawer.hidden) mon.status.textContent = line || '市場監控目前關閉。';
+}
+
+async function fillMonitorPromptOptions() {
+  const cfg = monitor.getConfig();
+  let list = [];
+  try {
+    list = await getTemplates('copilot');
+  } catch (_) {}
+  mon.promptSrc.textContent = '';
+  const add = (value, label) => {
+    const o = document.createElement('option');
+    o.value = value;
+    o.textContent = label;
+    mon.promptSrc.appendChild(o);
+  };
+  add('', '預設：精簡盤面更新');
+  for (const t of list) if (t.id) add(`tpl:${t.id}`, `範本：${t.name}`);
+  add('custom', '自訂指令…');
+  mon.promptSrc.value =
+    cfg.source === 'custom' ? 'custom' : cfg.templateId && list.some((t) => t.id === cfg.templateId) ? `tpl:${cfg.templateId}` : '';
+  mon.promptText.value = cfg.text;
+  mon.promptText.hidden = mon.promptSrc.value !== 'custom';
+}
+
+function applyMonitorConfigToForm() {
+  const cfg = monitor.getConfig();
+  mon.enabled.checked = cfg.enabled;
+  mon.value.value = String(cfg.value);
+  mon.unit.value = cfg.unit;
+  mon.gate.value = cfg.gate;
+  mon.move.value = String(cfg.movePct);
+  mon.moveRow.hidden = cfg.gate !== 'move';
+  mon.replace.checked = cfg.mode === 'replace';
+  showMonitorIntervalMsg();
+}
+
+/** 間隔欄下方：無效 → 錯誤；有效但偏短 → 成本提醒 */
+function showMonitorIntervalMsg() {
+  const p = parseInterval(mon.value.value, mon.unit.value);
+  const msgs = p.ok ? intervalWarnings(p.ms) : [p.error];
+  mon.ivMsg.textContent = msgs.join('\n');
+  mon.ivMsg.style.whiteSpace = 'pre-line';
+  mon.ivMsg.hidden = msgs.length === 0;
+  return p;
+}
+
+async function commitMonitorConfig(patch) {
+  const r = await monitor.setConfig(patch);
+  if (!r.ok) {
+    applyMonitorConfigToForm();
+    mon.ivMsg.textContent = r.error || '設定無效';
+    mon.ivMsg.hidden = false;
+  }
+  return r;
+}
+
+async function openMonitorDrawer() {
+  await fillMonitorPromptOptions();
+  applyMonitorConfigToForm();
+  mon.drawer.hidden = false;
+  renderMonitorStatus(monitor.getStatus());
+}
+
+async function initMonitor() {
+  if (!mon.strip || !mon.drawer) return;
+  monitor = createMonitor({
+    storage: chrome.storage.local,
+    getEndpoint: () => getActiveEndpoint(apiConfig),
+    isEndpointConfigured,
+    isUserBusy: () => isGenerating || isTuneRunning(),
+    getChart: () => chartState,
+    execOnChart,
+    runAgentTurn,
+    getSessions,
+    upsertSession,
+    resolvePrompt: resolveMonitorPrompt,
+    errorText: monitorErrorText,
+    createId,
+    paper: paperRuntime,
+  });
+  monitor.subscribe(renderMonitorStatus);
+
+  mon.btn.addEventListener('click', () => void openMonitorDrawer());
+  mon.stripText.addEventListener('click', () => void openMonitorDrawer());
+  mon.close.addEventListener('click', () => {
+    mon.drawer.hidden = true;
+  });
+  mon.stripOff.addEventListener('click', () => {
+    const s = monitor.getStatus();
+    if (s.enabled) void commitMonitorConfig({ enabled: false });
+    else monitorDismissedErrAt = s.lastError?.at || 0;
+    renderMonitorStatus(monitor.getStatus());
+  });
+  mon.enabled.addEventListener('change', () => {
+    // 開啟時一併帶入表單目前的間隔，無效就拒絕並顯示原因
+    if (mon.enabled.checked) {
+      void commitMonitorConfig({ enabled: true, value: mon.value.value, unit: mon.unit.value });
+    } else {
+      void commitMonitorConfig({ enabled: false });
+    }
+  });
+  const onInterval = () => showMonitorIntervalMsg();
+  mon.value.addEventListener('input', onInterval);
+  const commitInterval = () => {
+    const p = showMonitorIntervalMsg();
+    if (p.ok) void commitMonitorConfig({ value: Number(mon.value.value), unit: mon.unit.value });
+  };
+  mon.value.addEventListener('change', commitInterval);
+  mon.unit.addEventListener('change', commitInterval);
+  mon.promptSrc.addEventListener('change', () => {
+    const v = mon.promptSrc.value;
+    mon.promptText.hidden = v !== 'custom';
+    if (v === 'custom') void commitMonitorConfig({ source: 'custom', text: mon.promptText.value });
+    else void commitMonitorConfig({ source: 'template', templateId: v.startsWith('tpl:') ? v.slice(4) : '' });
+  });
+  mon.promptText.addEventListener('change', () => void commitMonitorConfig({ text: mon.promptText.value }));
+  mon.gate.addEventListener('change', () => {
+    mon.moveRow.hidden = mon.gate.value !== 'move';
+    void commitMonitorConfig({ gate: mon.gate.value });
+  });
+  mon.move.addEventListener('change', () => {
+    const n = Number(mon.move.value);
+    if (Number.isFinite(n) && n > 0) void commitMonitorConfig({ movePct: n });
+    else applyMonitorConfigToForm();
+  });
+  mon.replace.addEventListener('change', () => void commitMonitorConfig({ mode: mon.replace.checked ? 'replace' : 'add' }));
+
+  await monitor.init();
+  applyMonitorConfigToForm();
+  renderMonitorStatus(monitor.getStatus());
+}
+
 async function init() {
   const [savedTheme, savedApiCfg, savedPrefs, savedSessions] = await Promise.all([
     getTheme(),
@@ -2888,11 +5043,15 @@ async function init() {
   applyMinimalModeToDom(prefs.minimalMode);
   updateHeaderApiStatus();
   if (el.settingsVersion) {
-    const ver = chrome.runtime.getManifest?.()?.version || '1.5.0';
-    el.settingsVersion.textContent = `v${ver}`;
+    const ver = chrome.runtime.getManifest?.()?.version;
+    if (ver) el.settingsVersion.textContent = `v${ver}`;
   }
   bindEvents();
+  applyPineLoopPref();
   updateSendButtonState();
+  void runUpdateCheck(false); // 開啟側邊欄時自動檢查（24 小時內最多連網一次，失敗靜默）
+  bindModelCatalogEvents();
+  await reloadCatalog();
 
   // 全新使用者自動啟動 2 步驟引導（先設定稱呼與文字大小，再引導設定 API）
   if (!prefs.onboardingDone) {
@@ -2904,6 +5063,8 @@ async function init() {
     }
   }
 
+  syncModels(); // 模型清單過期就在背景更新（不阻塞；引導精靈開著時等關閉才套用）
+
   // 通知背景腳本側邊欄已開啟
   chrome.windows?.getCurrent?.().then((win) => {
     currentWindowId = win?.id ?? null;
@@ -2912,10 +5073,37 @@ async function init() {
 
   window.addEventListener('pagehide', () => {
     if (isGenerating) stopGeneration();
+    void monitor?.dispose(); // 側邊欄關閉 → 監控停止（設定保留，下次開啟會恢復）
     chrome.runtime.sendMessage({ type: 'SIDE_PANEL_CLOSED', windowId: currentWindowId }).catch(() => {});
   });
 
   await refreshChartContext();
+  await initMonitor();
+  try {
+    initLearningPanel({ execOnChart }); // 設定視窗的「自我學習」分頁（失敗不影響主流程）
+  } catch (err) {
+    console.warn('learning panel init failed', err);
+  }
+  try {
+    initPaperPanel({ runtime: paperRuntime, monitor, execOnChart }); // 「模擬交易」分頁（失敗不影響主流程）
+  } catch (err) {
+    console.warn('paper panel init failed', err);
+  }
+  try {
+    const host = document.getElementById('cp-tune-host');
+    tunePanel = mountTunePanel(host, {
+      execOnChart,
+      getEndpoint: () => {
+        const ep = getActiveEndpoint(apiConfig);
+        return isEndpointConfigured(ep) ? ep : null;
+      },
+      isBusy: () => isGenerating || !!pineLoop || !!monitor?.isBusy(),
+    });
+    host.hidden = false; // 面板自己依模式顯示；未還原的備份在任何模式都要看得到
+    void tunePanel.setMode(activeMode);
+  } catch (err) {
+    console.warn('tune panel init failed', err);
+  }
   setInterval(() => {
     if (document.visibilityState === 'visible') {
       void refreshChartContext();

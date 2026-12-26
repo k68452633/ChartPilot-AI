@@ -7,11 +7,21 @@ import { getApiConfig, getActiveEndpoint, isEndpointConfigured } from '../lib/st
 import { streamChatTurn, testEndpointConnection } from '../lib/llm.js';
 import { buildInlineEditPrompt, buildErrorFixPrompt } from '../lib/prompts.js';
 import { extractPineBlock } from '../lib/agent.js';
+import {
+  INLINE_PINE_TIMEOUT_MS,
+  INLINE_PINE_TIMEOUT_ERROR,
+  INLINE_PINE_TRUNCATED_ERROR,
+  inlinePineMaxTokens,
+  isTruncatedStopReason,
+} from '../lib/inline-pine.js';
 
 // 預設允許點擊擴充功能圖示直接切換側邊欄
 chrome.sidePanel?.setPanelBehavior?.({ openPanelOnActionClick: true }).catch(() => {});
 
 const openPanelWindows = new Set();
+
+// 頁內 Pine 修復／修改請求：requestId → { ctl, cancelled, timedOut }，供取消與逾時使用
+const inlinePineRequests = new Map();
 
 async function findTradingViewTab() {
   const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -20,6 +30,15 @@ async function findTradingViewTab() {
   }
   const tvTabs = await chrome.tabs.query({ url: 'https://*.tradingview.com/*' });
   return tvTabs[0] || null;
+}
+
+async function getPinnedTab(tabId) {
+  try {
+    const tab = await chrome.tabs.get(tabId);
+    return /^https:\/\/[^/]*tradingview\.com\//i.test(tab?.url || '') ? tab : null;
+  } catch (_) {
+    return null;
+  }
 }
 
 function cleanPineResponse(rawText) {
@@ -98,7 +117,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   // 3. 轉發工具指令至當前開啟的 TradingView 圖表分頁
   if (msg.type === 'PANEL_EXEC') {
     (async () => {
-      const tab = await findTradingViewTab();
+      // 自動調參會指定分頁：中途切換分頁時，試驗與還原仍作用在同一張圖表
+      const pinned = msg.tabId != null;
+      const tab = pinned ? await getPinnedTab(msg.tabId) : await findTradingViewTab();
+      if (pinned && !tab) {
+        sendResponse({ ok: false, status: 'error', tabGone: true, result: { error: '原本的 TradingView 圖表分頁已關閉。' } });
+        return;
+      }
       if (!tab?.id) {
         sendResponse({
           ok: false,
@@ -115,11 +140,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           params: msg.params || {},
         });
         sendResponse(
-          res || {
-            ok: false,
-            status: 'error',
-            result: { error: 'TradingView 分頁未回應，請重新整理該圖表分頁後再試。' },
-          }
+          res
+            ? { ...res, tabId: tab.id }
+            : {
+                ok: false,
+                status: 'error',
+                result: { error: 'TradingView 分頁未回應，請重新整理該圖表分頁後再試。' },
+              }
         );
       } catch (err) {
         const disconnected = /Receiving end does not exist|Could not establish connection/i.test(
@@ -228,8 +255,32 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 
   // 8. 代理 TradingView 頁內按鈕（Pine 編輯器「AI 修改」與紅字「AI 一鍵修復錯誤」）的 LLM 請求
+  if (msg.type === 'INLINE_PINE_AI_CANCEL') {
+    const st = inlinePineRequests.get(msg.requestId);
+    if (st) {
+      st.cancelled = true;
+      st.ctl.abort();
+    }
+    sendResponse({ ok: true, found: !!st });
+    return false;
+  }
+
   if (msg.type === 'INLINE_PINE_AI') {
     (async () => {
+      const requestId = msg.requestId || `inline-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      const st = { ctl: new AbortController(), cancelled: false, timedOut: false };
+      inlinePineRequests.set(requestId, st);
+      const timer = setTimeout(() => {
+        st.timedOut = true;
+        st.ctl.abort();
+      }, INLINE_PINE_TIMEOUT_MS);
+      // 即使底層不理會 signal，也能在取消／逾時時立即回應
+      const abortPromise = new Promise((_, reject) => {
+        st.ctl.signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), {
+          once: true,
+        });
+      });
+      abortPromise.catch(() => {});
       try {
         const apiCfg = await getApiConfig();
         const endpoint = getActiveEndpoint(apiCfg);
@@ -250,13 +301,26 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         const systemPrompt =
           '你是專精於 TradingView Pine Script v6 的資深工程師。請嚴格遵守使用者要求，只輸出完整且可直接編譯的 Pine Script 程式碼。';
 
-        const res = await streamChatTurn({
-          endpoint,
-          systemPrompt,
-          history: [{ role: 'user', text: prompt }],
-          tools: [],
-          maxTokens: 8192,
-        });
+        const res = await Promise.race([
+          streamChatTurn({
+            endpoint,
+            systemPrompt,
+            history: [{ role: 'user', text: prompt }],
+            tools: [],
+            maxTokens: inlinePineMaxTokens(msg.currentCode),
+            signal: st.ctl.signal,
+          }),
+          abortPromise,
+        ]);
+
+        if (st.cancelled) {
+          sendResponse({ ok: false, cancelled: true });
+          return;
+        }
+        if (isTruncatedStopReason(res.stopReason)) {
+          sendResponse({ ok: false, error: INLINE_PINE_TRUNCATED_ERROR });
+          return;
+        }
 
         const code = cleanPineResponse(res.text);
         if (!code || !code.includes('//@version')) {
@@ -269,7 +333,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
         sendResponse({ ok: true, code });
       } catch (err) {
-        sendResponse({ ok: false, error: err?.message || String(err) });
+        if (st.cancelled) sendResponse({ ok: false, cancelled: true });
+        else if (st.timedOut) sendResponse({ ok: false, error: INLINE_PINE_TIMEOUT_ERROR });
+        else sendResponse({ ok: false, error: err?.message || String(err) });
+      } finally {
+        clearTimeout(timer);
+        inlinePineRequests.delete(requestId);
       }
     })();
     return true;

@@ -1,0 +1,9 @@
+{
+  "name": "chartpilot-helper",
+  "version": "1.0.0",
+  "description": "ChartPilot local helper: Chrome Native Messaging host + MCP bridge for the Claude Code, Codex and Antigravity (agy) CLIs",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": { "test": "node --test \"test/*.test.mjs\"" }
+}

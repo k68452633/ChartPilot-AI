@@ -1,0 +1,250 @@
+{
+ "source": "anonymous public chart BINANCE:BTCUSDT 60, 2026-12-26",
+ "PR6": {
+  "w": 1196,
+  "h": 910,
+  "png": 93898
+ },
+ "PR7": {
+  "now": 1798277330.09,
+  "lastBar": [
+   1798275600,
+   49141.79,
+   49196.72,
+   49101.19,
+   49139.17,
+   81.16169
+  ]
+ },
+ "PR1": [
+  {
+   "study": {
+    "id": "ISNWlV",
+    "name": "Relative strength index"
+   },
+   "firstIndex": null,
+   "lastIndex": null,
+   "mainFirst": 0,
+   "mainLast": 299,
+   "mainLastTime": 1798275600,
+   "plots": [
+    {
+     "id": "RelativeStrengthIndex",
+     "type": "line"
+    }
+   ],
+   "styles": {
+    "RelativeStrengthIndex": {
+     "histogramBase": 0,
+     "title": "RSI"
+    }
+   },
+   "inputsMeta": [
+    {
+     "defval": 14,
+     "id": "length",
+     "max": 2000,
+     "min": 1,
+     "name": "Length",
+     "type": "integer",
+     "display": 15
+    },
+    {
+     "defval": "close",
+     "id": "source",
+     "name": "Source",
+     "options": [
+      "open",
+      "high",
+      "low",
+      "close",
+      "hl2",
+      "hlc3",
+      "ohlc4"
+     ],
+     "type": "source",
+     "display": 15
+    }
+   ],
+   "getInputValues": [
+    {
+     "id": "length",
+     "value": 14
+    },
+    {
+     "id": "source",
+     "value": "close"
+    }
+   ],
+   "rows": {
+    "0": null,
+    "1": null,
+    "12": null,
+    "13": null,
+    "14": null,
+    "25": null,
+    "33": null,
+    "34": null,
+    "298": null,
+    "299": null
+   }
+  },
+  {
+   "study": {
+    "id": "WNTUfN",
+    "name": "MACD"
+   },
+   "firstIndex": null,
+   "lastIndex": null,
+   "mainFirst": 0,
+   "mainLast": 299,
+   "mainLastTime": 1798275600,
+   "plots": [
+    {
+     "id": "histogram",
+     "type": "line"
+    },
+    {
+     "id": "macd",
+     "type": "line"
+    },
+    {
+     "id": "signal",
+     "type": "line"
+    }
+   ],
+   "styles": {
+    "histogram": {
+     "histogramBase": 0,
+     "title": "Histogram"
+    },
+    "macd": {
+     "histogramBase": 0,
+     "title": "MACD"
+    },
+    "signal": {
+     "histogramBase": 0,
+     "title": "Signal"
+    }
+   },
+   "inputsMeta": [
+    {
+     "defval": 12,
+     "id": "fast length",
+     "max": 2000,
+     "min": 1,
+     "name": "Fast length",
+     "type": "integer",
+     "display": 15
+    },
+    {
+     "defval": 26,
+     "id": "slow length",
+     "max": 2000,
+     "min": 1,
+     "name": "Slow length",
+     "type": "integer",
+     "display": 15
+    },
+    {
+     "defval": "close",
+     "id": "source",
+     "name": "Source",
+     "options": [
+      "open",
+      "high",
+      "low",
+      "close",
+      "hl2",
+      "hlc3",
+      "ohlc4"
+     ],
+     "type": "source",
+     "display": 15
+    },
+    {
+     "defval": 9,
+     "id": "signal smoothing",
+     "max": 50,
+     "min": 1,
+     "name": "Signal smoothing",
+     "type": "integer",
+     "display": 15
+    },
+    {
+     "defval": false,
+     "id": "simple ma(oscillator)",
+     "name": "Simple ma(oscillator)",
+     "type": "bool",
+     "display": 0
+    },
+    {
+     "defval": false,
+     "id": "simple ma(signal line)",
+     "name": "Simple ma(signal line)",
+     "type": "bool",
+     "display": 0
+    }
+   ],
+   "getInputValues": [
+    {
+     "id": "fast length",
+     "value": 12
+    },
+    {
+     "id": "slow length",
+     "value": 26
+    },
+    {
+     "id": "source",
+     "value": "close"
+    },
+    {
+     "id": "signal smoothing",
+     "value": 9
+    },
+    {
+     "id": "simple ma(oscillator)",
+     "value": false
+    },
+    {
+     "id": "simple ma(signal line)",
+     "value": false
+    }
+   ],
+   "rows": {
+    "0": null,
+    "1": null,
+    "12": null,
+    "13": null,
+    "14": null,
+    "25": null,
+    "33": null,
+    "34": null,
+    "298": null,
+    "299": null
+   }
+  }
+ ],
+ "PR2": {
+  "api": "getStudyById(id).setInputValues([{id,value}])",
+  "ok": true,
+  "rsi14": 43.94449550474626,
+  "rsi21": 48.580272507570136,
+  "back14": 43.94449550474626
+ },
+ "PR3": {
+  "fingerprintMs": [
+   639,
+   691
+  ]
+ },
+ "PR4": {
+  "ok": null,
+  "note": "NOT PROBED: Pine strategies need a signed-in chart. Trade shape is unverified."
+ },
+ "PR5": {
+  "ok": null,
+  "note": "NOT PROBED, same reason"
+ }
+}

@@ -3,6 +3,8 @@
  * 完全保存在使用者瀏覽器本地，不經過任何第三方伺服器。
  */
 
+import { PINE_VERSIONS_KEY, PINE_VERSIONS_CAP, addVersion, finalizeVersions } from './pine-loop.js';
+
 export const STORAGE_KEYS = {
   API_CONFIG: 'cp_api_config',
   THEME: 'cp_theme',
@@ -14,6 +16,7 @@ export const STORAGE_KEYS = {
   TEMPLATES_PINE: 'cp_templates_pine',
   TEMPLATES_PINE_VER: 'cp_templates_pine_ver',
   LOCAL_DRAWINGS: 'cp_local_drawings',
+  PINE_VERSIONS: PINE_VERSIONS_KEY,
 };
 
 /**
@@ -25,8 +28,8 @@ export const PROVIDER_PRESETS = {
     name: '自訂 API 端點 (OpenAI 相容)',
     protocol: 'openai',
     defaultBaseUrl: 'https://api.openai.com/v1',
-    defaultModel: 'gpt-6.2-astra',
-    suggestedModels: ['gpt-6.2-astra', 'gpt-6.2-sol', 'claude-opus-5-5', 'gemini-4-carbon', 'deepseek-v4-pro'],
+    defaultModel: 'gpt-6.3-astra',
+    suggestedModels: ['gpt-6.3-astra', 'gpt-6.2-sol', 'claude-opus-5-6', 'gemini-4-carbon', 'deepseek-v4-pro'],
     placeholderUrl: 'https://your-api-endpoint.com/v1',
     placeholderKey: 'sk-...',
     keyOptional: true,
@@ -37,8 +40,8 @@ export const PROVIDER_PRESETS = {
     name: 'OpenAI 官方',
     protocol: 'openai',
     defaultBaseUrl: 'https://api.openai.com/v1',
-    defaultModel: 'gpt-6.2-astra',
-    suggestedModels: ['gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6-luna'],
+    defaultModel: 'gpt-6.3-astra',
+    suggestedModels: ['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6-luna'],
     placeholderUrl: 'https://api.openai.com/v1',
     placeholderKey: 'sk-proj-...',
     keyOptional: false,
@@ -49,10 +52,10 @@ export const PROVIDER_PRESETS = {
     name: 'Anthropic Claude',
     protocol: 'anthropic',
     defaultBaseUrl: 'https://api.anthropic.com/v1',
-    defaultModel: 'claude-opus-5-5',
+    defaultModel: 'claude-opus-5-6',
     suggestedModels: [
-      'claude-opus-5-5',
-      'claude-sonnet-5-5',
+      'claude-opus-5-6',
+      'claude-sonnet-5-6',
       'claude-haiku-5-5',
     ],
     placeholderUrl: 'https://api.anthropic.com/v1',
@@ -77,11 +80,11 @@ export const PROVIDER_PRESETS = {
     name: 'OpenRouter',
     protocol: 'openai',
     defaultBaseUrl: 'https://openrouter.ai/api/v1',
-    defaultModel: 'anthropic/claude-opus-5.5',
+    defaultModel: 'anthropic/claude-opus-5.6',
     suggestedModels: [
-      'anthropic/claude-opus-5.5',
-      'anthropic/claude-sonnet-5.5',
-      'openai/gpt-6.2-astra',
+      'anthropic/claude-opus-5.6',
+      'anthropic/claude-sonnet-5.6',
+      'openai/gpt-6.3-astra',
       'google/gemini-4-carbon',
       'deepseek/deepseek-v4.1-flash',
     ],
@@ -115,9 +118,9 @@ export const PROVIDER_PRESETS = {
     defaultModel: 'orcarouter/auto',
     suggestedModels: [
       'orcarouter/auto',
-      'openai/gpt-6.2-astra',
+      'openai/gpt-6.3-astra',
       'openai/gpt-6.2-sol',
-      'anthropic/claude-opus-5.5',
+      'anthropic/claude-opus-5.6',
       'google/gemini-4-carbon',
       'deepseek/deepseek-v4.1-flash',
     ],
@@ -126,7 +129,133 @@ export const PROVIDER_PRESETS = {
     keyOptional: false,
     hint: '透過單一 OrcaRouter 金鑰存取 200+ 模型（零加價、隱私不記錄），支援 orcarouter/auto 智慧路由與自動故障切換。',
   },
+  cli: {
+    id: 'cli',
+    name: '訂閱制（本機 CLI）',
+    protocol: 'cli',
+    defaultBaseUrl: '',
+    defaultModel: '',
+    suggestedModels: [],
+    placeholderUrl: '',
+    placeholderKey: '',
+    keyOptional: true,
+    hint: '用已登入的官方 CLI，免 API Key；工具呼叫耗訂閱額度。',
+  },
 };
+
+/**
+ * 訂閱制（本機 CLI）可選的廠商。defaultModel 空字串＝使用 CLI 自己的預設模型。
+ * 之後要加廠商只需在此新增一筆並讓 helper 支援。
+ */
+export const CLI_VENDORS = {
+  claude: {
+    label: 'Claude',
+    cliBin: 'claude',
+    models: ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5'],
+    defaultModel: 'claude-opus-5-6',
+    efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    defaultEffort: 'high',
+    tos: '用自己的 Claude 訂閱，工具呼叫會耗用訂閱額度。',
+    tosWarn: false,
+    loginCmd: 'claude',
+    loginSteps: '在終端機執行 claude 一次，再輸入 /login 完成登入。',
+  },
+  codex: {
+    label: 'ChatGPT',
+    cliBin: 'codex',
+    models: ['gpt-6-luna', 'gpt-5.6-luna'],
+    defaultModel: 'gpt-6-luna',
+    efforts: ['low', 'medium', 'high', 'xhigh'],
+    defaultEffort: 'high',
+    tos: '廠商對自動化使用訂閱的規定不明，請自行評估帳號風險。',
+    tosWarn: true,
+    loginCmd: 'codex login',
+    loginSteps: '在終端機執行 codex login，以 ChatGPT 帳號登入。',
+  },
+  agy: {
+    label: 'Gemini（Antigravity）',
+    cliBin: 'agy',
+    models: ['gemini-4-hydrogen', 'gemini-helium'],
+    defaultModel: 'gemini-4-hydrogen',
+    efforts: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
+    defaultEffort: 'high',
+    tos: '廠商對自動化使用訂閱的規定不明，請自行評估帳號風險。',
+    tosWarn: true,
+    loginCmd: '%LOCALAPPDATA%\\agy\\bin\\agy.exe',
+    loginSteps: '執行一次 %LOCALAPPDATA%\\agy\\bin\\agy.exe，並以 Google 帳號登入。',
+  },
+};
+
+/** 舊版曾存過的廠商代號 → 現行代號（gemini 現在對應 Antigravity CLI） */
+const CLI_VENDOR_ALIASES = { gemini: 'agy' };
+
+/** 任何輸入 → 有效的 CLI 廠商代號；無法辨識回傳 'claude' */
+export function resolveCliVendorId(v) {
+  const id = CLI_VENDOR_ALIASES[v] || v;
+  return Object.prototype.hasOwnProperty.call(CLI_VENDORS, id) ? id : 'claude';
+}
+
+/** 舊版存過的 Claude 別名 / 被拒的模型 → 現行可用模型（只在載入設定時遷移） */
+const CLI_LEGACY_MODELS = {
+  claude: { opus: 'claude-opus-5-6', sonnet: 'claude-sonnet-5-6', haiku: 'claude-haiku-5-5' },
+};
+
+/** 該廠商的有效強度；無效或不在該廠商清單內的值一律回到 high（或該廠商預設） */
+export function clampCliEffort(vendorId, value) {
+  const v = CLI_VENDORS[resolveCliVendorId(vendorId)];
+  return v.efforts.includes(value) ? value : v.defaultEffort;
+}
+
+/**
+ * 某廠商目前要用的模型：profile.models[vendor] → （舊格式）profile.model 僅限該 profile 的 cliVendor → 廠商預設。
+ * 自訂模型（任意字串）原樣保留。
+ */
+export function cliModelOf(profile, vendorId) {
+  const id = resolveCliVendorId(vendorId);
+  const models = profile?.models;
+  if (models && typeof models === 'object') {
+    const m = typeof models[id] === 'string' ? models[id].trim() : '';
+    return m || CLI_VENDORS[id].defaultModel;
+  }
+  if (resolveCliVendorId(profile?.cliVendor) === id) {
+    const legacy = typeof profile?.model === 'string' ? profile.model.trim() : '';
+    if (legacy) return legacy;
+  }
+  return CLI_VENDORS[id].defaultModel;
+}
+
+/** 某廠商目前的強度：profile.efforts[vendor] → 全域 reasoningEffort（舊格式沿用，會被夾到該廠商清單）→ 預設 */
+export function cliEffortOf(profile, vendorId, globalEffort) {
+  const id = resolveCliVendorId(vendorId);
+  const efforts = profile?.efforts;
+  const raw = efforts && typeof efforts === 'object' && efforts[id] !== undefined ? efforts[id] : globalEffort;
+  return clampCliEffort(id, raw);
+}
+
+/** 補齊 / 遷移 cli profile：cliVendor、models{}、efforts{}；model 永遠鏡射目前廠商的模型 */
+function normalizeCliProfile(prof, globalEffort) {
+  const out = { ...prof };
+  const vendor = resolveCliVendorId(prof?.cliVendor);
+  const hadModels = prof?.models && typeof prof.models === 'object';
+  const models = {};
+  const efforts = {};
+  for (const id of Object.keys(CLI_VENDORS)) {
+    let m = '';
+    if (hadModels && typeof prof.models[id] === 'string') m = prof.models[id].trim();
+    else if (!hadModels && id === vendor && typeof prof?.model === 'string') m = prof.model.trim();
+    m = CLI_LEGACY_MODELS[id]?.[m] || m;
+    models[id] = m || CLI_VENDORS[id].defaultModel;
+    const e = prof?.efforts && typeof prof.efforts === 'object' ? prof.efforts[id] : undefined;
+    efforts[id] = clampCliEffort(id, e === undefined ? globalEffort : e);
+  }
+  out.cliVendor = vendor;
+  out.models = models;
+  out.efforts = efforts;
+  out.model = models[vendor];
+  // 直連 Anthropic（略過本機代理）：預設開；只有明確 false 才關
+  out.bypassLocalProxy = prof?.bypassLocalProxy !== false;
+  return out;
+}
 
 export const TEMPLATE_CATEGORIES = {
   read: '讀圖',
@@ -403,6 +532,12 @@ export const DEFAULT_TEMPLATES = {
   ],
 };
 
+export const REASONING_EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
+
+function normalizeEffort(v) {
+  return REASONING_EFFORT_LEVELS.includes(v) ? v : 'high';
+}
+
 function createDefaultApiConfig() {
   const profiles = {};
   for (const [id, preset] of Object.entries(PROVIDER_PRESETS)) {
@@ -412,10 +547,12 @@ function createDefaultApiConfig() {
       apiKey: '',
       model: preset.defaultModel,
     };
+    if (id === 'cli') profiles[id] = normalizeCliProfile({ ...profiles[id], cliVendor: 'claude' }, 'high');
   }
   return {
     activeProvider: 'custom',
     temperature: 0.2,
+    reasoningEffort: 'high',
     profiles,
   };
 }
@@ -429,7 +566,11 @@ export async function getApiConfig() {
   const mergedProfiles = { ...def.profiles };
   if (saved.profiles && typeof saved.profiles === 'object') {
     for (const [id, prof] of Object.entries(saved.profiles)) {
-      if (mergedProfiles[id]) {
+      if (id === 'cli' && mergedProfiles.cli) {
+        // 不繼承預設的 models/efforts/model，才能把舊格式（單一 model、全域強度）正確遷移
+        const { models: _m, efforts: _e, model: _d, ...base } = mergedProfiles.cli;
+        mergedProfiles.cli = { ...base, ...prof };
+      } else if (mergedProfiles[id]) {
         mergedProfiles[id] = { ...mergedProfiles[id], ...prof };
       } else {
         mergedProfiles[id] = prof;
@@ -438,9 +579,13 @@ export async function getApiConfig() {
   }
 
   const activeProvider = PROVIDER_PRESETS[saved.activeProvider] ? saved.activeProvider : 'custom';
+  const reasoningEffort = normalizeEffort(saved.reasoningEffort);
+  // 訂閱制 profile：補齊 models{} / efforts{}（舊格式的單一 model / 全域強度在此遷移）
+  mergedProfiles.cli = normalizeCliProfile(mergedProfiles.cli, reasoningEffort);
   return {
     activeProvider,
     temperature: typeof saved.temperature === 'number' ? saved.temperature : 0.2,
+    reasoningEffort,
     profiles: mergedProfiles,
   };
 }
@@ -458,7 +603,7 @@ export function getActiveEndpoint(apiConfig) {
     apiKey: '',
     model: preset.defaultModel,
   };
-  return {
+  const endpoint = {
     providerId,
     providerName: preset.name,
     protocol: profile.protocol || preset.protocol,
@@ -466,11 +611,21 @@ export function getActiveEndpoint(apiConfig) {
     apiKey: (profile.apiKey || '').trim(),
     model: (profile.model || preset.defaultModel || '').trim(),
     temperature: typeof apiConfig?.temperature === 'number' ? apiConfig.temperature : 0.2,
+    reasoningEffort: normalizeEffort(apiConfig?.reasoningEffort),
     keyOptional: !!preset.keyOptional,
   };
+  if (providerId === 'cli') {
+    endpoint.protocol = 'cli';
+    endpoint.cliVendor = resolveCliVendorId(profile.cliVendor);
+    endpoint.model = cliModelOf(profile, endpoint.cliVendor);
+    endpoint.reasoningEffort = cliEffortOf(profile, endpoint.cliVendor, apiConfig?.reasoningEffort);
+    endpoint.bypassLocalProxy = profile.bypassLocalProxy !== false;
+  }
+  return endpoint;
 }
 
 export function isEndpointConfigured(endpoint) {
+  if (endpoint.protocol === 'cli') return !!CLI_VENDORS[endpoint.cliVendor];
   if (!endpoint.baseUrl || !endpoint.model) return false;
   if (!endpoint.apiKey) {
     // 本地端點（如 Ollama / LM Studio）允許免填 API Key
@@ -523,6 +678,8 @@ export async function getPreferences() {
   return {
     confirmDestructive: saved.confirmDestructive !== false,
     autoVerifyPine: saved.autoVerifyPine !== false,
+    pineLoopBack: saved.pineLoopBack !== false,
+    pineAutoSave: saved.pineAutoSave === true, // 預設關閉：頁面上無法可靠分辨編輯器裡是哪支腳本，可能蓋掉別支
     defaultMode: saved.defaultMode === 'pine' ? 'pine' : 'copilot',
     chatFontSize,
     uiFontSize,
@@ -540,6 +697,8 @@ export async function savePreferences(patch) {
   const next = {
     confirmDestructive: merged.confirmDestructive !== false,
     autoVerifyPine: merged.autoVerifyPine !== false,
+    pineLoopBack: merged.pineLoopBack !== false,
+    pineAutoSave: merged.pineAutoSave === true,
     defaultMode: merged.defaultMode === 'pine' ? 'pine' : 'copilot',
     chatFontSize: clampInt(merged.chatFontSize, 11, 22, 13),
     uiFontSize: clampInt(merged.uiFontSize, 10, 18, 12),
@@ -722,3 +881,23 @@ export async function deleteLocalDrawingsForSymbol(symbol) {
   await chrome.storage.local.set({ [STORAGE_KEYS.LOCAL_DRAWINGS]: map });
 }
 
+// ── Pine loop back：本機版本紀錄（cp_pine_versions，最多 50 筆，最舊的先丟；版本紀錄只存在本機）──
+
+export async function getPineVersions() {
+  const data = await chrome.storage.local.get(STORAGE_KEYS.PINE_VERSIONS);
+  const list = data?.[STORAGE_KEYS.PINE_VERSIONS];
+  return Array.isArray(list) ? list.filter((v) => v && typeof v === 'object') : [];
+}
+
+export async function addPineVersion(entry) {
+  const next = addVersion(await getPineVersions(), entry, PINE_VERSIONS_CAP);
+  await chrome.storage.local.set({ [STORAGE_KEYS.PINE_VERSIONS]: next });
+  return next;
+}
+
+/** 迴圈結束時的最終版本（見 pine-loop.js finalizeVersions） */
+export async function finalizePineLoopVersions(opts) {
+  const next = finalizeVersions(await getPineVersions(), { ...opts, cap: PINE_VERSIONS_CAP });
+  await chrome.storage.local.set({ [STORAGE_KEYS.PINE_VERSIONS]: next });
+  return next;
+}

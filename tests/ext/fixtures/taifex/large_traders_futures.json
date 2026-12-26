@@ -1,0 +1,10 @@
+[
+{"Date":"20261209","Contract":"TX","ContractName":"臺股期貨(TX+MTX/4)","SettlementMonth":"202612","TypeOfTraders":"0","Top5Buy":"91135","Top5Sell":"56855","Top10Buy":"99988","Top10Sell":"84218","OIOfMarket":"127691"},
+{"Date":"20261209","Contract":"TX","ContractName":"臺股期貨(TX+MTX/4)","SettlementMonth":"666666","TypeOfTraders":"0","Top5Buy":"0","Top5Sell":"0","Top10Buy":"0","Top10Sell":"0","OIOfMarket":"0"},
+{"Date":"20261209","Contract":"TX","ContractName":"臺股期貨(TX+MTX/4)","SettlementMonth":"666666","TypeOfTraders":"1","Top5Buy":"0","Top5Sell":"0","Top10Buy":"0","Top10Sell":"0","OIOfMarket":"0"},
+{"Date":"20261209","Contract":"TX","ContractName":"臺股期貨(TX+MTX/4)","SettlementMonth":"202612","TypeOfTraders":"1","Top5Buy":"91135","Top5Sell":"56855","Top10Buy":"99988","Top10Sell":"84218","OIOfMarket":"127691"},
+{"Date":"20261209","Contract":"TX","ContractName":"臺股期貨(TX+MTX/4)","SettlementMonth":"999912","TypeOfTraders":"0","Top5Buy":"93256","Top5Sell":"60598","Top10Buy":"104698","Top10Sell":"88796","OIOfMarket":"136594"},
+{"Date":"20261209","Contract":"TX","ContractName":"臺股期貨(TX+MTX/4)","SettlementMonth":"999912","TypeOfTraders":"1","Top5Buy":"93256","Top5Sell":"60598","Top10Buy":"102738","Top10Sell":"88796","OIOfMarket":"136594"},
+{"Date":"20261209","Contract":"BRF","ContractName":"布蘭特原油期貨","SettlementMonth":"202702","TypeOfTraders":"0","Top5Buy":"24","Top5Sell":"23","Top10Buy":"24","Top10Sell":"24","OIOfMarket":"24"},
+{"Date":"20261209","Contract":"BRF","ContractName":"布蘭特原油期貨","SettlementMonth":"202702","TypeOfTraders":"1","Top5Buy":"0","Top5Sell":"1","Top10Buy":"0","Top10Sell":"1","OIOfMarket":"24"}
+]

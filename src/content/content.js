@@ -231,7 +231,13 @@
       return false;
     }
     if (msg.type === 'BRIDGE_EXEC') {
-      callBridge(msg.tool, msg.params || {})
+      // 存檔／載入會依繪圖原時框逐一切換重畫，耗時較長
+      // 繪圖工具會暫時切換時框（細化錨點、在細時框建立圖形、載入歷史），可能超過 22 秒
+      const slowTools = new Set([
+        'save_ai_drawings_to_tv_cloud', 'restore_ai_drawings',
+        'create_shape', 'create_multipoint_shape', 'draw_fib', 'draw_position', 'draw_batch',
+      ]);
+      callBridge(msg.tool, msg.params || {}, slowTools.has(msg.tool) ? 90000 : 22000)
         .then((res) => sendResponse({ ok: true, status: 'ok', result: res }))
         .catch((err) =>
           sendResponse({
@@ -398,7 +404,9 @@
     const statusEl = dlg.querySelector('.cp-ied-status');
     textarea.focus();
 
+    let activeReq = null;
     const closeDialog = () => {
+      activeReq?.cancel();
       document.removeEventListener('mousedown', outsideClick);
       dlg.remove();
     };
@@ -429,15 +437,35 @@
         return;
       }
 
-      statusEl.textContent = '正在呼叫您的 AI 模型產生修改…';
-      const res = await chrome.runtime.sendMessage({
-        type: 'INLINE_PINE_AI',
-        kind: 'edit',
-        currentCode,
-        instruction,
+      const waitLabel = '正在呼叫您的 AI 模型產生修改…';
+      statusEl.textContent = waitLabel;
+      const editCancelBtn = document.createElement('button');
+      editCancelBtn.type = 'button';
+      editCancelBtn.className = 'cp-fix-cancel-btn';
+      editCancelBtn.textContent = '取消';
+      statusEl.after(editCancelBtn);
+      const req = startInlinePineRequest(
+        { type: 'INLINE_PINE_AI', kind: 'edit', currentCode, instruction },
+        (sec) => {
+          statusEl.textContent = `${waitLabel}（${sec} 秒）`;
+        }
+      );
+      activeReq = req;
+      editCancelBtn.addEventListener('click', () => {
+        editCancelBtn.disabled = true;
+        req.cancel();
       });
+      const res = await req.promise;
+      activeReq = null;
+      editCancelBtn.remove();
 
       if (!res?.ok) {
+        if (res?.cancelled) {
+          statusEl.textContent = '已取消';
+          submitBtn.disabled = false;
+          textarea.disabled = false;
+          return;
+        }
         statusEl.textContent = res?.error || 'AI 修改失敗，請檢查 API 設定。';
         if (res?.needApiSetup) {
           chrome.runtime.sendMessage({ type: 'OPEN_SIDE_PANEL', openSettings: true }).catch(() => {});
@@ -532,6 +560,58 @@
     target.appendChild(btn);
   }
 
+  // ── 頁內 Pine AI 請求：永不卡死（捕捉錯誤、逾時、可取消、回報經過秒數）─────────
+  const INLINE_CLIENT_TIMEOUT_MS = 10 * 60 * 1000 + 30 * 1000; // 略長於背景端的 10 分鐘逾時
+
+  function startInlinePineRequest(payload, onTick) {
+    const requestId = `inl-${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 8)}`;
+    const t0 = Date.now();
+    let tickTimer = null;
+    let guardTimer = null;
+    let settleLocal = null;
+    const local = new Promise((resolve) => {
+      settleLocal = resolve;
+    });
+    if (onTick) {
+      tickTimer = setInterval(() => {
+        try {
+          onTick(Math.floor((Date.now() - t0) / 1000));
+        } catch (_) {}
+      }, 1000);
+    }
+    guardTimer = setTimeout(
+      () => settleLocal({ ok: false, error: 'AI 回應逾時（10 分鐘）。請稍後再試，或改用側邊欄的 Pine 模式。' }),
+      INLINE_CLIENT_TIMEOUT_MS
+    );
+
+    const remote = (async () => {
+      try {
+        const res = await chrome.runtime.sendMessage({ ...payload, requestId });
+        return res || { ok: false, error: 'AI 沒有回應（背景服務可能已重新啟動），請再試一次。' };
+      } catch (err) {
+        return {
+          ok: false,
+          error: `與背景服務通訊失敗：${err?.message || err}。請重新整理分頁後再試。`,
+        };
+      }
+    })();
+
+    const promise = Promise.race([remote, local]).finally(() => {
+      clearInterval(tickTimer);
+      clearTimeout(guardTimer);
+    });
+
+    const cancel = () => {
+      settleLocal({ ok: false, cancelled: true });
+      try {
+        const p = chrome.runtime.sendMessage({ type: 'INLINE_PINE_AI_CANCEL', requestId });
+        p?.catch?.(() => {});
+      } catch (_) {}
+    };
+
+    return { requestId, promise, cancel };
+  }
+
   // ── 6. Monaco 編輯器紅字錯誤彈窗「AI 一鍵修復錯誤」按鈕 ──────────────────────
   function adjustZoneHeight(widget, deltaPx) {
     const body = widget.querySelector('.body') || widget;
@@ -593,7 +673,8 @@
     async function runFix(scope, primaryBtn, secondaryBtn) {
       primaryBtn.disabled = true;
       if (secondaryBtn) secondaryBtn.disabled = true;
-      primaryBtn.textContent = scope === 'all' ? 'AI 正在修復全部錯誤…' : 'AI 正在修復此錯誤…';
+      const waitLabel = scope === 'all' ? 'AI 正在修復全部錯誤…' : 'AI 正在修復此錯誤…';
+      primaryBtn.textContent = waitLabel;
 
       let currentCode = null;
       let markers = [];
@@ -615,13 +696,29 @@
       const targetErrors =
         scope === 'all' && compileErrs.length > 0 ? compileErrs : [{ line: 0, message: errMsg }];
 
-      const res = await chrome.runtime.sendMessage({
-        type: 'INLINE_PINE_AI',
-        kind: 'fix',
-        scope,
-        currentCode,
-        errors: targetErrors,
+      const fixCancelBtn = document.createElement('button');
+      fixCancelBtn.type = 'button';
+      fixCancelBtn.className = 'cp-fix-cancel-btn';
+      fixCancelBtn.textContent = '取消';
+      (primaryBtn.parentElement || wrap).appendChild(fixCancelBtn);
+      const req = startInlinePineRequest(
+        { type: 'INLINE_PINE_AI', kind: 'fix', scope, currentCode, errors: targetErrors },
+        (sec) => {
+          primaryBtn.textContent = `${waitLabel}（${sec} 秒）`;
+        }
+      );
+      fixCancelBtn.addEventListener('click', () => {
+        fixCancelBtn.disabled = true;
+        req.cancel();
       });
+      const res = await req.promise;
+      fixCancelBtn.remove();
+
+      if (res?.cancelled) {
+        primaryBtn.textContent = '已取消';
+        setTimeout(renderInitialButtons, 1200);
+        return;
+      }
 
       if (!res?.ok) {
         if (res?.needApiSetup) {

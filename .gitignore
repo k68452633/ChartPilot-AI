@@ -3,3 +3,5 @@ node_modules/
 *.zip
 *.log
 .env
+helper/com.chartpilot.helper.json
+helper/chartpilot-helper.cmd
